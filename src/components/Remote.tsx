@@ -33,6 +33,7 @@ const PAGES: Array<Ask & { title: string; line: string }> = [
   },
   { page: "sports", league: "nfl", title: "The NFL", line: "Every game this week" },
   { page: "nature", title: "Nature", line: "Real places, one after another" },
+  { page: "ski", title: "The Mountain", line: "The snow report and the days ahead" },
 ];
 const id = (a: Ask) => [a.page, a.view ?? a.league].filter(Boolean).join(":");
 

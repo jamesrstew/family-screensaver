@@ -8,6 +8,7 @@ import { fitsEverywhere } from "@/views/designs/common";
 import { getNotebook } from "./notebook";
 import { forDay, leadDeck, passagesFrom } from "./pick";
 import { teamsFrom } from "./games";
+import { getSki } from "./ski-feed";
 import { getGames } from "./sports";
 import { within } from "./within";
 import { dayKey } from "./time";
@@ -49,7 +50,7 @@ export async function getSnapshot(at?: Date): Promise<Snapshot> {
   // Round the window to the hour so the calendar cache can do its job.
   const hour = Math.floor(now.getTime() / HOUR) * HOUR;
 
-  const [forecast, air, happenings, notebook, indoor, sports] = await Promise.all([
+  const [forecast, air, happenings, notebook, indoor, sports, ski] = await Promise.all([
     h.coords ? quietly("weather", getWeather(h.coords.lat, h.coords.lon, h.timeZone)) : null,
     h.coords ? quietly("air", getAir(h.coords.lat, h.coords.lon, h.timeZone)) : null,
     h.calendars.length
@@ -64,6 +65,8 @@ export async function getSnapshot(at?: Date): Promise<Snapshot> {
     // The games likewise: a slow scoreboard never holds up the paper (and
     // getGames answers within its own budget, from the store if need be).
     quietly("sports", within(getGames(now, h.timeZone, h.teams), SPORTS_MS)),
+    // The home mountain, in ski season (ski-feed.ts): likewise never waited on long.
+    quietly("ski", within(getSki(h.timeZone, dayKey(now, h.timeZone)), SKI_MS)),
   ]);
 
   // The air is folded into the weather, and only ever adds to it.
@@ -79,6 +82,7 @@ export async function getSnapshot(at?: Date): Promise<Snapshot> {
     games: sports?.games ?? null,
     ...(sports ? { gamesAt: sports.at } : {}),
     ...(sports && sports.nfl !== undefined ? { nfl: sports.nfl } : {}),
+    ...(ski ? { ski } : {}),
     notebook: forDay(notebook ?? [], dayKey(now, h.timeZone)),
     // From a couple of passages back, so a page that appeared a moment ago still finds its own.
     passages: passagesFrom(deckOf(notebook ?? []), passageNear(now.getTime()) - 4),
@@ -96,6 +100,7 @@ function deckOf(notebook: NotebookItem[]): NotebookItem[] {
 
 const NEST_MS = 6000;
 const SPORTS_MS = 6000;
+const SKI_MS = 6000;
 
 function withAirQuietly(w: Weather, air: OpenMeteoAir, tz: string): Weather {
   try {

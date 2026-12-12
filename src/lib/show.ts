@@ -83,6 +83,17 @@ const ALIASES: Record<string, Asked> = {
   "the scoreboard": { page: "sports" },
   "show the scoreboard": { page: "sports" },
   "show scoreboard": { page: "sports" },
+  // The home mountain, in ski season.
+  ski: { page: "ski" },
+  skiing: { page: "ski" },
+  mountain: { page: "ski" },
+  "the mountain": { page: "ski" },
+  "show the mountain": { page: "ski" },
+  "ski report": { page: "ski" },
+  "snow report": { page: "ski" },
+  "mountain report": { page: "ski" },
+  "ski conditions": { page: "ski" },
+  "ski forecast": { page: "ski" },
   "nature mode": { page: "nature" },
   "show nature": { page: "nature" },
   relax: { page: "nature" },
@@ -208,8 +219,8 @@ export function targetOf(o: {
 }): string {
   // A weather slide keeps its name across sunset and sunrise; a passage
   // turns into the night page's (or home's) with the mood.
-  // So do the games (by night in night's ink, like the weather).
-  if (o.slide?.startsWith("weather") || o.slide?.startsWith("games")) return `carousel:${o.slide}`;
+  // So do the games (by night in night's ink, like the weather), and the mountain.
+  if (/^(weather|games|ski)/.test(o.slide ?? "")) return `carousel:${o.slide}`;
   if (o.slide) return `${o.base === "night" ? "night" : "home"}:${o.slide}`;
   if (o.base === "weather") return `weather:${o.asked ?? o.fromUrl}`;
   return o.base;

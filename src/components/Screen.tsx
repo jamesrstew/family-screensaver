@@ -53,6 +53,8 @@ import { HomePage } from "@/views/HomePage";
 import { NightPage } from "@/views/NightPage";
 import { NotebookPage } from "@/views/NotebookPage";
 import { NightGame, SportsPage } from "@/views/SportsPage";
+import { Mountain } from "@/views/designs/almanac-ski";
+import { inSeason, skiCue } from "@/lib/ski";
 import { TeamPage, stubTeam } from "@/views/TeamPage";
 import { useTeam, type TeamRef } from "./useTeam";
 import { WeatherPage } from "@/views/WeatherPage";
@@ -95,6 +97,7 @@ const HOLD_MS: Record<Page, number> = {
   sports: 5 * 60_000,
   // Asked for, nature plays clip after clip a good while, then goes home too.
   nature: 60 * 60_000,
+  ski: 5 * 60_000,
 };
 
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
@@ -231,7 +234,9 @@ export function Screen({
   const noGames = league ? leagueList === null : !games?.length;
   const base =
     (askedBase === "nature" && (design !== "almanac" || clips?.length === 0)) ||
-    (askedBase === "sports" && noGames && !team.view && !team.pending)
+    (askedBase === "sports" && noGames && !team.view && !team.pending) ||
+    // Asked for out of season (or with no mountain), the mountain is home.
+    (askedBase === "ski" && !inSeason(snapshot.ski, now))
       ? viewOf("home", mood)
       : askedBase;
   const [homeStart, setHomeStart] = useState<Start>(() => ({
@@ -328,14 +333,14 @@ export function Screen({
           anyHour: true,
           ...(tonight ? { game: `${tonight.league}:${tonight.id}` } : {}),
         }
-      : gamesCue(games, now, tz);
+      : { ...gamesCue(games, now, tz), ski: skiCue(snapshot.ski, now, tz) };
   const [cueAt, setCueAt] = useState({ cycle, cue: cueNow });
   const latched = latchCue(cueAt, cycle, cueNow);
   if (latched !== cueAt) setCueAt(latched);
   const cue = latched.cue;
   const drawnTarget = targetOf({
     base,
-    slide: carousel ? slideKey(slideOf(now, homeStart, hasWeather, tz, cue)) : null,
+    slide: carousel ? slideKey(slideOf(now, homeStart, hasWeather, tz, cue, cue.ski)) : null,
     asked: view0,
     fromUrl,
   });
@@ -423,6 +428,15 @@ export function Screen({
           indoor: next.indoor ?? prev.indoor,
           // So do missed scores; freshGames retires them at 30 minutes.
           ...(next.games ? {} : { games: prev.games, gamesAt: prev.gamesAt, nfl: prev.nfl }),
+          // A missed mountain keeps its last report and forecast (inSeason retires
+          // a report at three days); its sensors, never: an old wind misleads.
+          ski: next.ski
+            ? {
+                ...next.ski,
+                report: next.ski.report ?? prev.ski?.report ?? null,
+                days: next.ski.days ?? prev.ski?.days ?? null,
+              }
+            : prev.ski,
         }));
       } catch {
         // Offline: keep printing what we have.
@@ -548,6 +562,11 @@ export function Screen({
       : slideGames(games ?? [], now, tz).length === 0);
   const instead: Slide | undefined =
     slide?.kind === "games" ? { kind: "passage", n: 2 * slide.n + 1 } : undefined;
+  // Likewise the mountain's, if it goes quiet: what that slot would have shown.
+  const skiInstead =
+    slide?.kind === "ski" && !skiCue(snapshot.ski, now, tz)
+      ? slideOf(now, homeStart, hasWeather, tz, cue, false)
+      : undefined;
   // The clip plays once it's loaded, while the app is in view, and sinks as the page leaves.
   const curIn = inMode && cur !== null && modeSlot(cur.n) === 1 ? "B" : "A";
   const on = inMode && !leaving && shown === "nature" && isReady(ready, cur) && !hidden;
@@ -569,6 +588,7 @@ export function Screen({
       shown === "night" ||
       asked ||
       shown === "nature" ||
+      shown === "ski" ||
       // The games are set in the Almanac's face, on bare paper.
       (sports && design === "almanac"))
       ? kit
@@ -625,7 +645,12 @@ export function Screen({
             // or arc dots through them, the body faint behind them.
             arc={shown === "home" || shown === "night" || Boolean(slide)}
             quiet={!slide && (asked ?? "now") !== "now"}
-            words={slide?.kind === "weather" || slide?.kind === "games"}
+            words={
+              slide?.kind === "weather" ||
+              slide?.kind === "games" ||
+              slide?.kind === "ski" ||
+              shown === "ski"
+            }
             seed={seed}
             epoch={epoch}
             twilight={twilight}
@@ -660,6 +685,20 @@ export function Screen({
                 ) : (
                   <SportsPage {...props} games={games ?? []} />
                 ))}
+              {drawn &&
+                slide?.kind === "ski" &&
+                (skiInstead?.kind === "weather" ? (
+                  <drawn.Weather {...props} view={skiInstead.view} />
+                ) : skiInstead ? (
+                  mood === "night" ? (
+                    <drawn.Night {...props} slide={skiInstead} />
+                  ) : (
+                    <drawn.Home {...props} slide={skiInstead} />
+                  )
+                ) : (
+                  <Mountain {...props} />
+                ))}
+              {shown === "ski" && <Mountain {...props} />}
               {shown === "night" && (drawn ? <drawn.Night {...props} /> : <NightPage {...props} />)}
               {asked &&
                 (drawn ? <drawn.Weather {...props} view={asked} /> : <WeatherPage {...props} />)}

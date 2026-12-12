@@ -3,7 +3,7 @@
 import type { WeatherView } from "./carousel";
 import type { Sound } from "./nature";
 
-export const PAGES = ["home", "weather", "week", "notebook", "sports", "nature"] as const;
+export const PAGES = ["home", "weather", "week", "notebook", "sports", "nature", "ski"] as const;
 export type Page = (typeof PAGES)[number];
 
 export type Weather = {
@@ -199,6 +199,49 @@ export type TeamView = {
   at: string;
 };
 
+/** The home mountain's morning report, as its staff wrote it (lib/ski.ts). */
+export type SkiReport = {
+  /** When it was published (ISO). */
+  at: string;
+  author?: string;
+  /** Inches: new snow in 24 hours, in 48, in 7 days; the base; the season so far. */
+  new24?: number;
+  new48?: number;
+  week?: number;
+  base?: number;
+  season?: number;
+  /** A sentence or two of the written report, about the snow and the terrain. */
+  excerpt?: string;
+  /** The report speaks of a hold (wind, or lifts waiting). */
+  hold?: boolean;
+};
+
+/** One sensor on the mountain, as last read. */
+export type SkiSensor = { temp: number; dir?: string; lo: number; hi: number };
+
+/** A ski day: its snow from 4 p.m. the day before to 4 p.m. (when it's skied). */
+export type SkiDay = {
+  date: string; // YYYY-MM-DD in the family's time zone
+  snow: number; // inches
+  high: number; // °F at mid-mountain
+  code: number;
+  gust: number; // mph, the day's strongest
+  /** Rain that day, below this many feet; "all": to the summit. */
+  rain?: number | "all";
+};
+
+/** The home mountain: its report, its weather now, its days ahead. Any part may be missing. */
+export type Ski = {
+  name: string;
+  report: SkiReport | null;
+  summit: SkiSensor | null;
+  base: SkiSensor | null;
+  /** The sky over the mountain now (a weather code), from the forecast. */
+  code: number | null;
+  isDay: boolean;
+  days: SkiDay[] | null;
+};
+
 export type Snapshot = {
   issuedAt: string; // ISO
   place: string;
@@ -217,6 +260,8 @@ export type Snapshot = {
    * page only; null: its scoreboard didn't answer. Gathered with the games.
    */
   nfl?: Game[] | null;
+  /** The home mountain (lib/ski.ts); null: not one, or it didn't answer. Optional for older snapshots. */
+  ski?: Ski | null;
   /** The carousel's passages for the next hour or so (pick.ts), by passage number. */
   passages?: { from: number; items: NotebookItem[] };
   voice: boolean; // can it talk?
