@@ -243,3 +243,53 @@ describe("latchCue", () => {
     expect(latchCue(began, 5, later)).toEqual({ cycle: 5, cue: later });
   });
 });
+
+describe("the mountain on home, in ski season", () => {
+  /** Each cycle's middle slide, for cycles 0 to `n`: the cycle number when it's the mountain's. */
+  const middles = (since: number, n: number, ski = true, cue = { any: false, ours: false }) =>
+    Array.from({ length: n }, (_, c) => {
+      const t = since + c * CYCLE_MS + SLIDE_MS;
+      const s = slideOf(new Date(t), { since }, true, tz, cue, ski);
+      return s.kind === "ski" ? Math.floor((since + c * CYCLE_MS) / CYCLE_MS) : null;
+    });
+
+  it("takes a cycle's middle slide every fourth cycle, morning and afternoon, never the first", () => {
+    for (const since of [morning, afternoon]) {
+      const got = middles(since, 16).filter((n) => n !== null) as number[];
+      expect(got.length).toBeGreaterThanOrEqual(3);
+      for (const n of got) expect(n % 4).toBe(2);
+      expect(middles(since, 1)[0]).toBeNull();
+    }
+  });
+
+  it("never shows out of season", () => {
+    expect(middles(morning, 30, false).every((n) => n === null)).toBe(true);
+  });
+
+  it("never shares a cycle with the games, and never takes its first or last slide", () => {
+    // Games every other cycle, at any hour (a family game tonight): the most they come.
+    const games = { any: true, ours: true, anyHour: true };
+    for (const since of [morning, afternoon]) {
+      const cycles = new Map<number, Set<string>>();
+      for (let s = 0; s < 48; s++) {
+        const slide = slideOf(new Date(since + s * SLIDE_MS), { since }, true, tz, games, true);
+        if (slide.kind === "ski") expect(s % 3).toBe(1);
+        if (slide.kind === "ski" || slide.kind === "games") {
+          const c = Math.floor(s / 3);
+          cycles.set(c, (cycles.get(c) ?? new Set()).add(slide.kind));
+        }
+      }
+      for (const kinds of cycles.values()) expect(kinds.size).toBe(1);
+      expect([...cycles.values()].some((k) => k.has("games"))).toBe(true);
+      expect([...cycles.values()].some((k) => k.has("ski"))).toBe(true);
+    }
+  });
+
+  it("keeps its name across sunset, like the games", () => {
+    const key = slideKey({ kind: "ski", n: 6 });
+    expect(slideFromKey(key)).toEqual({ kind: "ski", n: 6 });
+    expect(targetOf({ base: "night", slide: key, asked: null, fromUrl: "now" })).toBe(
+      "carousel:ski-6",
+    );
+  });
+});

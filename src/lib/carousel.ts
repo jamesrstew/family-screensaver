@@ -26,7 +26,8 @@ export type WeatherView = (typeof WEATHER_VIEWS)[number];
 export type Slide =
   | { kind: "passage"; n: number }
   | { kind: "weather"; view: WeatherView }
-  | { kind: "games"; n: number };
+  | { kind: "games"; n: number }
+  | { kind: "ski"; n: number };
 
 // The games (the sports page's first leaf) take a cycle's last slide, the
 // second of its two passages, from noon on (mornings keep their one
@@ -42,7 +43,14 @@ export const GAMES_EVERY = { usual: 4, ours: 2 } as const;
  * plays today (still to come or under way), and whether the games may come
  * before noon too (a family game tonight, by night).
  */
-export type GamesCue = { any: boolean; ours: boolean; anyHour?: boolean; game?: string };
+export type GamesCue = {
+  any: boolean;
+  ours: boolean;
+  anyHour?: boolean;
+  game?: string;
+  /** The home mountain is in season, and it's day: its slide may come (latched like the games). */
+  ski?: boolean;
+};
 
 /**
  * The cue a cycle keeps: the one it began with. A game that ends, or a
@@ -58,6 +66,14 @@ export function latchCue(
 
 export const isGamesCycle = (n: number, ours: boolean) =>
   n % (ours ? GAMES_EVERY.ours : GAMES_EVERY.usual) === 1;
+
+// In ski season, the home mountain (DOCTRINE §2) takes a cycle's middle
+// slide (the morning's second view of the weather, or the afternoon's first
+// passage) every fourth cycle by the clock: always an even one, so never a
+// games cycle. Never the first cycle after home appears; never by night
+// (the screen asks only by day).
+export const SKI_EVERY = 4;
+export const isSkiCycle = (n: number) => n % SKI_EVERY === 2;
 
 /** Midnight to noon, by the family's clock: the weather's half of the day. */
 export const weatherFirst = (t: number, timeZone: string) => parts(new Date(t), timeZone).hour < 12;
@@ -112,6 +128,7 @@ export function slideOf(
   hasWeather: boolean,
   timeZone: string,
   games: GamesCue = { any: false, ours: false },
+  ski = false,
 ): Slide {
   const { since } = start;
   const elapsed = Math.max(now.getTime() - since, 0);
@@ -129,6 +146,7 @@ export function slideOf(
   if (pos === 2 && c >= 1 && room && games.any && isGamesCycle(n, games.ours)) {
     return { kind: "games", n };
   }
+  if (ski && pos === 1 && c >= 1 && isSkiCycle(n)) return { kind: "ski", n };
   if (pos < w) {
     // Back from the Weather page, the first cycle's views were never shown:
     // the next one is "now" again.
@@ -168,7 +186,7 @@ export const slideKey = (s: Slide): string =>
 
 export function slideFromKey(key: string): Slide | undefined {
   const [kind, rest] = key.split("-");
-  if ((kind === "passage" || kind === "games") && /^\d+$/.test(rest))
+  if ((kind === "passage" || kind === "games" || kind === "ski") && /^\d+$/.test(rest))
     return { kind, n: Number(rest) };
   const view = WEATHER_VIEWS.find((v) => v === rest);
   return kind === "weather" && view ? { kind, view } : undefined;

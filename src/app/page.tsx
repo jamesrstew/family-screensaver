@@ -7,6 +7,7 @@ import { PAGES, type Page } from "@/lib/types";
 import { LEAGUE_PICKS, type LeaguePick } from "@/lib/games";
 import { FAKE_SLATES, FAKE_TEAMS, fakeGames, fakeNfl, type FakeSlate } from "@/lib/games-fixtures";
 import { FAKE_INDOORS, isFakeIndoor } from "@/lib/indoor-fixtures";
+import { FAKE_SKIS, fakeSki, type FakeSki } from "@/lib/ski-fixtures";
 import { SKIES, fakeWeather, type FakeSky } from "@/lib/weather-fixtures";
 import { designOf } from "@/views/designs/registry";
 
@@ -35,7 +36,8 @@ async function Snapshot({ searchParams }: Pick<PageProps<"/">, "searchParams">) 
   const design = designOf(String(params.design ?? "")) ?? "almanac";
   // Design review only: ?sky=fair|snow|storm|rain|smoke|smog draws a made-up sky,
   // ?indoor=one|close|apart|dry|none made-up thermostats, ?games=busy|quiet|none
-  // a made-up slate of games, and &at= sets the
+  // a made-up slate of games, ?ski=fresh|storm|quiet|early|wind a made-up
+  // mountain, and &at= sets the
   // clock (the first paint here, the passages it reads, and the TV's own
   // clock after).
   const dev = process.env.NODE_ENV !== "production";
@@ -52,6 +54,8 @@ async function Snapshot({ searchParams }: Pick<PageProps<"/">, "searchParams">) 
       const fake = FAKE_INDOORS[indoor];
       snapshot.indoor = fake && { ...fake, at: snapshot.issuedAt };
     }
+    const mountain = String(params.ski ?? "") as FakeSki;
+    if (FAKE_SKIS.includes(mountain)) snapshot.ski = fakeSki(mountain, when, snapshot.timeZone);
     const slate = String(params.games ?? "") as FakeSlate;
     if (FAKE_SLATES.includes(slate)) {
       snapshot.games = fakeGames(slate, when);

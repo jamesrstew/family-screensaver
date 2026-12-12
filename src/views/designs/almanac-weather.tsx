@@ -504,11 +504,11 @@ const ADVICE = { max: 3.8, min: 2.8, italic: true };
  * Each view's sentence, as large as its space allows (fit.ts): a short answer
  * is set big, a long one still fits. `w` and `h` are the room it has, in rem.
  */
-const headline = (text: string, w: number, h: number) =>
+export const headline = (text: string, w: number, h: number) =>
   fitStyle(nb(text), { w, h }, { max: 8, min: 4.4 });
 
 /** Keep "10 p.m.", "17 mph", and "about 7" together on one line. */
-const nb = (s: string) =>
+export const nb = (s: string) =>
   s.replace(/(\d) (a\.m\.|p\.m\.|mph)/g, "$1\u00a0$2").replace(/about (\d)/g, "about\u00a0$1");
 
 /* ------------------------------------------------------------------ lenses */
@@ -529,13 +529,13 @@ const SENTENCE_LAG_MS = 1200;
 /** The plate's paper stays bare this long, so the new sentence comes first. */
 const PLATE_REST_MS = 1600;
 
-type Column = { key: string; label: string; rule: boolean; strong: boolean; mark?: Mark };
+export type Column = { key: string; label: string; rule: boolean; strong: boolean; mark?: Mark };
 
 /** As many columns as there are days or slots: a short forecast still fills the row. */
-const gridOf = (n: number) => ({ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` });
+export const gridOf = (n: number) => ({ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` });
 
 /** The row's labels, which stay still while the lenses turn under them. */
-function Labels({ cols }: { cols: Column[] }) {
+export function Labels({ cols }: { cols: Column[] }) {
   return (
     <Ink order={1} mode="seep" className="grid" style={gridOf(cols.length)}>
       {cols.map((c) => (
@@ -571,7 +571,7 @@ const MARK_ROOM = 3;
  * unnamed). The name has its own ink, so it holds when it doesn't change.
  * Its box leaves the row's fine rule (and any holiday's mark) room to breathe.
  */
-function Sentence({
+export function Sentence({
   lens,
   line,
   caption,

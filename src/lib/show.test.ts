@@ -181,3 +181,10 @@ describe("a team's games", () => {
     expect(teamFor("sports", null)).toBeNull();
   });
 });
+
+describe("the mountain, by the names people say", () => {
+  it("shows the ski page", () => {
+    for (const page of ["ski", "the mountain", "snow report", "Ski Report", "ski forecast"])
+      expect(ShowBody.parse({ page })).toEqual({ page: "ski" });
+  });
+});
