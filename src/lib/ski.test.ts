@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  LEAF_MS,
+  MAX_LEAVES,
+  leafAt,
   excerptOf,
+  leavesOf,
   inSeason,
   skiCue,
   inches,
@@ -76,7 +80,10 @@ describe("parseReport", () => {
 
   it("reads a report with no written part: the numbers alone", () => {
     const bare = REPORT.split("Written Report Information:")[0];
-    expect(parseReport(bare, tz)).toMatchObject({ base: 48, new24: 7, excerpt: undefined });
+    const r = parseReport(bare, tz);
+    expect(r).toMatchObject({ base: 48, new24: 7 });
+    expect(r?.excerpt).toBeUndefined();
+    expect(r?.leaves).toBeUndefined();
   });
 
   it("isn't fooled by something else", () => {
@@ -268,5 +275,79 @@ describe("skiCue", () => {
     expect(skiCue(ski(null), morning, tz)).toBe(true);
     expect(skiCue(ski(null), afternoon, tz)).toBe(false);
     expect(skiCue(ski([day("2026-12-13", 2)]), afternoon, tz)).toBe(true);
+  });
+});
+
+describe("leavesOf", () => {
+  const written = [
+    "**Monday, January 4th 7:00 a.m.**",
+    "Good morning! Six inches fell overnight. Groomers worked every blue run.",
+    "Season passes are on sale at the lodge.",
+    "The upper lifts open at 10 a.m. once patrol finishes. Watch for thin coverage on the ridge. Grab a coffee.",
+    "**Parking:**",
+    "Lots fill early.",
+  ].join("\n\n");
+
+  it("turns through every sentence about the mountain, in order, a sentence or two a leaf", () => {
+    const leaves = leavesOf(written, 80);
+    expect(leaves).toEqual([
+      "Six inches fell overnight. Groomers worked every blue run.",
+      "The upper lifts open at 10 a.m. once patrol finishes.",
+      "Watch for thin coverage on the ridge.",
+    ]);
+    for (const l of leaves) expect(l.length).toBeLessThanOrEqual(80);
+    expect(leavesOf(written)[0]).toBe(excerptOf(written));
+  });
+
+  it("stops at a handful of leaves: the first, in order", () => {
+    const long = Array.from({ length: 30 }, (_, i) => `Run ${i} is groomed and open today.`).join(
+      " ",
+    );
+    const leaves = leavesOf(long, 40);
+    expect(leaves).toHaveLength(MAX_LEAVES);
+    expect(leaves[0]).toBe("Run 0 is groomed and open today.");
+    expect(leaves.at(-1)).toBe(`Run ${MAX_LEAVES - 1} is groomed and open today.`);
+  });
+
+  it("cuts a sentence too long for a leaf at a word", () => {
+    const leaves = leavesOf(`Groomers ${"worked hard all night on ".repeat(6)}every run.`, 60);
+    expect(leaves).toHaveLength(1);
+    expect(leaves[0].length).toBeLessThanOrEqual(60);
+    expect(leaves[0].endsWith("…")).toBe(true);
+  });
+
+  it("leaves out a whole paragraph that sells, snow and all", () => {
+    expect(
+      leavesOf("Fresh snow on every run. Season passes are on sale today.\n\nLifts open at nine."),
+    ).toEqual(["Lifts open at nine."]);
+  });
+
+  it("falls back to the first sentence when only the snow's temperature is named", () => {
+    expect(leavesOf("The snow temperature is cold. Bring wax.")).toEqual([
+      "The snow temperature is cold.",
+    ]);
+  });
+
+  it("gives the report's first leaf as its excerpt", () => {
+    const r = parseReport(REPORT, tz)!;
+    expect(r.leaves?.[0]).toBe(r.excerpt);
+  });
+});
+
+describe("leafAt", () => {
+  it("holds one leaf for a whole home visit, the next each visit", () => {
+    // However the 30-second slide falls on the clock, the visit decides.
+    for (const now of [0, 19_000, 25_000, 45_000, 49_000])
+      expect(leafAt(4, { visit: 7, since: 0, now })).toBe(3);
+    expect(leafAt(4, { visit: 8, since: 0, now: 0 })).toBe(0);
+  });
+
+  it("turns every half minute from the asking, opening on the first, and round again", () => {
+    const since = 1_000_017;
+    expect(leafAt(3, { since, now: since })).toBe(0);
+    expect(leafAt(3, { since, now: since + LEAF_MS - 1 })).toBe(0);
+    expect(leafAt(3, { since, now: since + LEAF_MS })).toBe(1);
+    expect(leafAt(3, { since, now: since + 3 * LEAF_MS })).toBe(0);
+    expect(leafAt(0, { since, now: since })).toBe(0);
   });
 });

@@ -1,16 +1,18 @@
 import { Ink } from "@/components/Ink";
-import { weatherFirst } from "@/lib/carousel";
-import { GUSTY, inches, reportToday, skiLine, windWords } from "@/lib/ski";
+import { SKI_EVERY, weatherFirst } from "@/lib/carousel";
+import { GUSTY, inches, leafAt, reportToday, skiLine, windWords } from "@/lib/ski";
 import { addDays, clock, dayKey, weekdayOf } from "@/lib/time";
 import type { Ski, SkiDay } from "@/lib/types";
 import { Engraving } from "../Engraving";
 import type { ViewProps } from "../parts";
 import { Labels, Sentence, gridOf, headline, nb, type Column } from "./almanac-weather";
-import { fitStyle } from "./common";
+import { fitType } from "./fit";
 
 /*
  * The home mountain (DOCTRINE §2), in ski season. Until noon, the morning's
- * question: what fell, what the staff say of it, how it is up top, what's
+ * question: what fell, what the staff say of it (a leaf at a time, never a
+ * scroll: one per visit on home, every half minute when asked), how it is
+ * up top, what's
  * coming. From noon, only what's coming: the next five ski days, set as the
  * weather's week is.
  *
@@ -19,6 +21,9 @@ import { fitStyle } from "./common";
  */
 
 const DAYS = 5;
+/** The report's room, and its type: a sentence or two, read from the couch. */
+const REPORT_BOX = { w: 67, h: 24.5 };
+const REPORT_TYPE = { max: 3.4, min: 2.6 };
 /** Snow worth the one accent: a powder day. */
 const POWDER = 6;
 
@@ -58,11 +63,13 @@ function noteOf(d: SkiDay): { text: string; loud: boolean } {
   return { text: `High ${d.high}°`, loud: false };
 }
 
-export function Mountain({ snapshot, now }: ViewProps) {
+export function Mountain({ snapshot, now, slide, since = 0 }: ViewProps & { since?: number }) {
   const ski = snapshot.ski;
   if (!ski) return null;
+  // On home, which visit this is (the mountain comes every SKI_EVERY cycles): each holds one leaf.
+  const visit = slide?.kind === "ski" ? Math.floor(slide.n / SKI_EVERY) : undefined;
   return weatherFirst(now.getTime(), snapshot.timeZone) ? (
-    <Morning ski={ski} now={now} tz={snapshot.timeZone} />
+    <Morning ski={ski} now={now} tz={snapshot.timeZone} leafOf={{ visit, since }} />
   ) : (
     <Afternoon ski={ski} now={now} tz={snapshot.timeZone} />
   );
@@ -125,7 +132,18 @@ function Afternoon({ ski, now, tz }: { ski: Ski; now: Date; tz: string }) {
 }
 
 /** Until noon: the snow, the staff's words, the mountain now, and the days ahead. */
-function Morning({ ski, now, tz }: { ski: Ski; now: Date; tz: string }) {
+function Morning({
+  ski,
+  now,
+  tz,
+  leafOf,
+}: {
+  ski: Ski;
+  now: Date;
+  tz: string;
+  /** The home slide's visit, or when the page was asked for. */
+  leafOf: { visit?: number; since: number };
+}) {
   const today = dayKey(now, tz);
   const r = ski.report;
   const fresh = reportToday(r, today, tz);
@@ -133,7 +151,17 @@ function Morning({ ski, now, tz }: { ski: Ski; now: Date; tz: string }) {
   const accent = accentOf(ski, fresh, days);
   // A storm's two days, when they're the story.
   const storm = fresh && r?.new48 != null && r.new48 >= 8 && r.new48 >= 2 * (r.new24 ?? 0);
-  const words = fresh && r?.excerpt ? r.excerpt : days.length ? skiLine(days, today) : "";
+  // The staff's words, a leaf at a time, turning in ink, never scrolling
+  // (DOCTRINE §3); else the days ahead in a sentence.
+  const leaves = fresh ? (r?.leaves ?? (r?.excerpt ? [r.excerpt] : [])) : [];
+  const leaf = leaves.length
+    ? leaves[leafAt(leaves.length, { ...leafOf, now: now.getTime() })]
+    : "";
+  const words = leaf || (days.length ? skiLine(days, today) : "");
+  // Every leaf in one size, the one the hardest leaf to fit allows, so the type holds still.
+  const fit = leaves
+    .map((l) => fitType(nb(l), REPORT_BOX, REPORT_TYPE))
+    .reduce<{ size: number; lh: number } | null>((a, b) => (!a || b.size < a.size ? b : a), null);
 
   return (
     <div className="flex h-full flex-col">
@@ -195,8 +223,8 @@ function Morning({ ski, now, tz }: { ski: Ski; now: Date; tz: string }) {
               <p
                 className="text-pretty text-ink"
                 style={
-                  fresh && r?.excerpt
-                    ? fitStyle(words, { w: 67, h: 24.5 }, { max: 3.4, min: 2.6 })
+                  leaf && fit
+                    ? { fontSize: `${fit.size}rem`, lineHeight: fit.lh }
                     : headline(words, 67, 24.5)
                 }
               >

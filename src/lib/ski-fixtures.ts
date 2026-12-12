@@ -11,6 +11,12 @@ export type FakeSki = (typeof FAKE_SKIS)[number];
 const EXCERPT =
   "Winter is back on the hill! A cold front left 9″ of light, dry snow overnight, and the groomers have been busy: corduroy on every green and blue off the main chairs.";
 
+const LEAVES = [
+  EXCERPT,
+  "The upper mountain opens at 10 a.m. once patrol finishes avalanche work; expect a line at the summit chair.",
+  "Watch for thin coverage on the ridge and early-season obstacles off the groomed runs.",
+];
+
 export function fakeSki(kind: FakeSki, now: Date, timeZone: string): Ski {
   const today = dayKey(now, timeZone);
   const at = new Date(now.getTime() - 3 * 3_600_000).toISOString();
@@ -33,6 +39,7 @@ export function fakeSki(kind: FakeSki, now: Date, timeZone: string): Ski {
       base: 62,
       season: 141,
       excerpt: EXCERPT,
+      leaves: LEAVES,
     },
     summit: { temp: 14, dir: "WNW", lo: 12, hi: 21 },
     base: { temp: 19, dir: "W", lo: 0, hi: 2 },
@@ -56,6 +63,7 @@ export function fakeSki(kind: FakeSki, now: Date, timeZone: string): Ski {
         new48: 0,
         week: 0,
         excerpt: "Clear skies and firm, fast groomers this morning. Spring is in the air.",
+        leaves: undefined,
       },
       days: [day(0, 0), day(1, 0), day(2, 0), day(3, 0), day(4, 0), day(5, 0)],
     };
@@ -72,6 +80,7 @@ export function fakeSki(kind: FakeSki, now: Date, timeZone: string): Ski {
       hold: true,
       excerpt:
         "Strong winds up top this morning: the summit chair is on wind hold, and lower lifts are spinning. Groomed runs are firm.",
+      leaves: undefined,
     },
     summit: { temp: 9, dir: "SW", lo: 38, hi: 52 },
     days: [
