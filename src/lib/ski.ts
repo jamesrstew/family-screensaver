@@ -55,7 +55,7 @@ const num = (text: string, label: string): number | undefined => {
 const SELLS =
   /season pass|passholder|\bpass(es)? (are |is )?on sale|\bsale\b|ticket|caf[eé]|menu|lunch|lesson|rental|https?:|\]\(/i;
 const TERRAIN =
-  /snow|groom|cord|lift|trail|\bruns?\b|terrain|wind|powder|track|open|hold|coverage|chair|\d″|\binch/i;
+  /\b(snow|groom|cord|lift|trail|runs?\b|terrain|wind(?!ow)|powder|track|open|hold|coverage|chair)|\d″|\binch/i;
 export const EXCERPT_MAX = 280;
 const HOLD = /\b(wind|weather) holds?\b|\bon (a )?(wind |weather )?hold\b/i;
 
@@ -103,25 +103,50 @@ function parasOf(written: string): string[] {
 export const terrainOf = (written: string): string | undefined =>
   parasOf(written).find((p) => TERRAIN.test(p));
 
-/** A sentence or two of that paragraph: whole sentences about the mountain, up to EXCERPT_MAX. */
-export function excerptOf(written: string, max = EXCERPT_MAX): string | undefined {
-  const para = terrainOf(written);
-  if (!para) return undefined;
-  const all = sentences(tidy(para));
-  if (!all.length) return undefined;
-  // Only the terrain (the page shows the temperature already, the snow's too),
-  // never a greeting; the first sentence alone if nothing else is about the mountain.
+/** The most leaves the report is turned through: the gist, not the whole. */
+export const MAX_LEAVES = 5;
+
+/**
+ * The written report as leaves the page turns through, each a sentence or two
+ * up to EXCERPT_MAX: every sentence about the snow and the terrain, from all
+ * its paragraphs about the mountain, in order (the page shows the temperature
+ * already, and a greeting says nothing); the first sentence alone if none is.
+ */
+export function leavesOf(written: string, max = EXCERPT_MAX): string[] {
+  const paras = parasOf(written);
+  const first = terrainOf(written);
+  if (!first) return [];
   const about = (s: string) => TERRAIN.test(s.replace(/snow temp\w*/i, ""));
+  // From the first paragraph about the mountain on.
+  const all = paras.slice(paras.indexOf(first)).flatMap((p) => sentences(tidy(p)));
   const keep = all.filter(about);
-  const [first, ...rest] = keep.length ? keep : all.slice(0, 1);
-  if (first.length > max) return `${first.slice(0, max - 3).replace(/\s+\S*$/, "")}…`;
-  let out = first;
-  for (const s of rest) {
-    if (out.length + 1 + s.length > max) break;
-    out += ` ${s}`;
+  const leaves: string[] = [];
+  for (const s of keep.length ? keep : all.slice(0, 1)) {
+    const cut = s.length > max ? `${s.slice(0, max - 3).replace(/\s+\S*$/, "")}…` : s;
+    const last = leaves.at(-1);
+    if (last && last.length + 1 + cut.length <= max) leaves[leaves.length - 1] = `${last} ${cut}`;
+    else if (leaves.length < MAX_LEAVES) leaves.push(cut);
+    else break;
   }
-  return out;
+  return leaves;
 }
+
+/** Each leaf is up half a minute, asked for (DOCTRINE §3): time to read it from the couch. */
+export const LEAF_MS = 30_000;
+
+/**
+ * Which leaf shows: on a home slide, one per visit, held (each visit the
+ * next); asked for, one every half minute from the asking, round again.
+ */
+export function leafAt(count: number, o: { visit?: number; since: number; now: number }): number {
+  if (count <= 0) return 0;
+  const k = o.visit ?? Math.floor(Math.max(o.now - o.since, 0) / LEAF_MS);
+  return ((k % count) + count) % count;
+}
+
+/** The report's first leaf (it now may reach past the first paragraph about the mountain). */
+export const excerptOf = (written: string, max = EXCERPT_MAX): string | undefined =>
+  leavesOf(written, max)[0];
 
 /** The report, from the resort's plain-text feed. Undefined if it isn't one. */
 export function parseReport(text: string, timeZone: string): SkiReport | undefined {
@@ -137,7 +162,7 @@ export function parseReport(text: string, timeZone: string): SkiReport | undefin
     week: num(text, "7 Day Total"),
     base: num(text, "Base Depth"),
     season: num(text, "Season Total"),
-    excerpt: excerptOf(written),
+    ...((leaves) => (leaves.length ? { excerpt: leaves[0], leaves } : {}))(leavesOf(written)),
     // Only where the staff speak of the mountain, and only a real hold ("holding up well" isn't).
     hold: parasOf(written).some((p) => HOLD.test(p)) || undefined,
   };

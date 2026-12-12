@@ -212,6 +212,8 @@ export type SkiReport = {
   season?: number;
   /** A sentence or two of the written report, about the snow and the terrain. */
   excerpt?: string;
+  /** All of it the page turns through, a sentence or two a leaf (the first is the excerpt). */
+  leaves?: string[];
   /** The report speaks of a hold (wind, or lifts waiting). */
   hold?: boolean;
 };

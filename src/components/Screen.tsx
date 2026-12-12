@@ -196,6 +196,8 @@ export function Screen({
     } catch {}
   }, []);
   const pageSince = useRef(0);
+  // When a page was last asked for, for drawing: the mountain's report turns from it.
+  const [askedAt, setAskedAt] = useState(0);
   // Sunrise and sunset barely move day to day, so the last ones known keep the
   // night honest even if the forecast is gone for a while.
   const [sun, setSun] = useState(initial.weather?.today ?? null);
@@ -370,6 +372,7 @@ export function Screen({
   const show = useCallback(
     (p: Page, v?: WeatherView, t?: TeamRef | null, l?: LeaguePick | null) => {
       pageSince.current = Date.now();
+      setAskedAt(clockNow());
       setPage(p);
       setView0(viewAsked(p, v));
       // One team's games, or one league's, or neither: any other asking clears them.
@@ -698,7 +701,7 @@ export function Screen({
                 ) : (
                   <Mountain {...props} />
                 ))}
-              {shown === "ski" && <Mountain {...props} />}
+              {shown === "ski" && <Mountain {...props} since={askedAt} />}
               {shown === "night" && (drawn ? <drawn.Night {...props} /> : <NightPage {...props} />)}
               {asked &&
                 (drawn ? <drawn.Weather {...props} view={asked} /> : <WeatherPage {...props} />)}
