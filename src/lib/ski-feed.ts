@@ -1,6 +1,6 @@
 import "server-only";
 import { cacheLife } from "next/cache";
-import { parseReport, parseSensors, skiDays } from "./ski";
+import { parseReports, parseSensors, skiDays } from "./ski";
 import { within } from "./within";
 import type { Ski } from "./types";
 
@@ -8,7 +8,7 @@ import type { Ski } from "./types";
  * The home mountain's feeds. Which mountain is env, never the repo (it says
  * where the family lives, DOCTRINE §17):
  *   SKI_NAME         its name, as the page writes it
- *   SKI_REPORT_URL   its staff's morning report, as plain text
+ *   SKI_REPORT_URL   its staff's reports, as the resort's JSON list (newest of the mountain's own)
  *   SKI_SENSORS_URL  its sensors' latest readings, as a plain-text table
  *   SKI_AT           "lat,lon" for the forecast
  *   SKI_FEET         "base,summit" in feet (the forecast is asked at mid-mountain)
@@ -99,6 +99,13 @@ export async function getSki(timeZone: string, today: string): Promise<Ski | nul
       : null,
     m.at ? quiet("forecast", within(forecast(m.at.lat, m.at.lon, mid, timeZone), FEED_MS)) : null,
   ]);
+  let parsed = null;
+  try {
+    parsed = report ? (parseReports(report, timeZone) ?? null) : null;
+  } catch (err) {
+    // A report it can't read is left out; the sensors and forecast still come.
+    console.error("[ski] report unreadable", err);
+  }
   const read = sensors ? parseSensors(sensors) : {};
   let days = null;
   try {
@@ -110,7 +117,7 @@ export async function getSki(timeZone: string, today: string): Promise<Ski | nul
   }
   return {
     name: m.name,
-    report: (report ? parseReport(report, timeZone) : undefined) ?? null,
+    report: parsed,
     summit: (m.names.summit && read[m.names.summit]) || null,
     base: (m.names.base && read[m.names.base]) || null,
     code: typeof sky?.current?.weather_code === "number" ? sky.current.weather_code : null,

@@ -8,7 +8,8 @@ import {
   inSeason,
   skiCue,
   inches,
-  parseReport,
+  parseReports,
+  writtenOf,
   parseSensors,
   reportToday,
   skiDays,
@@ -21,73 +22,148 @@ import type { Ski, SkiDay } from "./types";
 
 const tz = "America/Los_Angeles";
 
-// A made-up mountain's report, in the feed's shape (never the family's own).
-const REPORT = `A made-up preamble.
+// A made-up mountain's reports, in the resort list's shape (never the family's own, nor its words).
+const WRITTEN = [
+  "<p><strong>Saturday, December 12th&nbsp;7:30 a.m.&nbsp;</strong></p>",
+  '<p><strong>6:45am Morning Note:</strong> Winter is back! A cold front left 7&quot; of light snow overnight. It&rsquo;s 12*F at the base. Groomers laid corduroy on every blue off the main chairs, and the upper lifts open at 10 a.m. once patrol finishes. Stay out of roped areas, please, and do not enter closed terrain. See the lift page <a href="https://example.com/lifts">found here</a>.</p>',
+  '<p>Day passes are on sale today, and <strong>fresh snow</strong> is on every run. Buy yours <a href="https://example.com/passes">online</a>.</p>',
+  "<p><strong>Heads Up:</strong> Conditions are early season. Expect thin coverage on the ridge.</p>",
+  "<p><strong>Lodge Hours:</strong> The caf&eacute; has chili, and the lodge is open.</p>",
+  "<p><strong>Parking Info:</strong></p><p>Lots fill by 9 a.m.; the overflow lot opens at 8.</p>",
+].join("");
+const post = (over: Record<string, unknown> = {}) => ({
+  date: "2026-12-12 07:00:00",
+  location: { name: "Primary" },
+  report: WRITTEN,
+  amount: 7,
+  base_depth: 48,
+  unit_of_measurement: "in",
+  author: { name: "Sam" },
+  computed: { "24_hour": 0, "48_hour": 3, "7_day": 19, total: 88 },
+  ...over,
+});
+// Out of order, the mountain's oldest first, with another place's newer report among them.
+const REPORTS = JSON.stringify([
+  post({ date: "2026-12-11 07:00:00", amount: 5, report: "<p>Snow!</p>" }),
+  post({ date: "2026-12-12 08:00:00", location: { name: "Other" }, amount: 1, base_depth: 20 }),
+  post(),
+]);
+const reportOf = (written: string) => JSON.stringify([post({ report: written })]);
+const leavesIn = (html: string) => parseReports(reportOf(html), tz)?.leaves;
 
-Report title: Snow Report 2026-12-12 07:30:00
-Published Date: 2026-12-12 07:30:00
-Author: Sam
+describe("parseReports", () => {
+  const r = parseReports(REPORTS, tz)!;
 
-**Snow Report Measurements:**
-Reported snow amount: 7
-Overnight snow amount: 4
-Base Depth: 48
-
-**Totals:**
-24 Hour Total: 7 inches
-48 Hour Total: 12 inches
-72 Hour Total: 12 inches
-7 Day Total: 19 inches
-Season Total: 88 inches
-
-Written Report Information:
-**Saturday, December 12th 7:30 a.m.**
-
-Big news: season passes are on sale today at [our site](https://example.com/passes)!
-
-Winter is back! A cold front left 7" of light snow overnight. It's 12*F at the base, topping out at 20*F. The snow temp is -8*C/18*F... wax up. Groomers laid corduroy on every blue off the main chairs, and the upper lifts open at 10 a.m. once patrol finishes.
-
-The café has chili and hot cocoa.
-
-**Parking Info:**
-
-Lots fill by 9 a.m.; carpool if you can.`;
-
-describe("parseReport", () => {
-  const r = parseReport(REPORT, tz)!;
-
-  it("reads the numbers and when it was written", () => {
-    expect(r).toMatchObject({ author: "Sam", new24: 7, new48: 12, week: 19, base: 48, season: 88 });
-    expect(r.at).toBe("2026-12-12T15:30:00.000Z");
+  it("reads the mountain's latest report, never another place's, and when it was written", () => {
+    expect(r).toMatchObject({ author: "Sam", new24: 7, week: 19, base: 48, season: 88 });
+    expect(r.at).toBe("2026-12-12T15:00:00.000Z");
   });
 
-  it("keeps the terrain, never the shop, the temperature, or the back matter", () => {
-    expect(r.excerpt).toBe(
+  it("adds the day before's snow for two days', and only the day before's", () => {
+    expect(r.new48).toBe(12);
+    expect(parseReports(JSON.stringify([post()]), tz)?.new48).toBeUndefined();
+    const older = post({ date: "2026-12-10 07:00:00", amount: 5 });
+    expect(parseReports(JSON.stringify([older, post()]), tz)?.new48).toBeUndefined();
+  });
+
+  it("keeps the snow and the terrain: never the shop, an aside, an instruction, or the back matter", () => {
+    expect(r.leaves).toEqual([
       "A cold front left 7″ of light snow overnight. Groomers laid corduroy on every blue off the main chairs, and the upper lifts open at 10 a.m. once patrol finishes.",
-    );
-    expect(r.excerpt).not.toMatch(/pass|café|parking|°/i);
+    ]);
+    expect(r.excerpt).toBe(r.leaves?.[0]);
+    expect(r.leaves?.join(" ")).not.toMatch(/pass|café|parking|°|closed|lift page|thin|note/i);
     expect(r.hold).toBeUndefined();
   });
 
-  it("notices a hold, and only a real one", () => {
-    const held = REPORT.replace("once patrol finishes", "but the summit is on wind hold");
-    expect(parseReport(held, tz)?.hold).toBe(true);
-    const holding = REPORT.replace("once patrol finishes", "and the snow is holding up well");
-    expect(parseReport(holding, tz)?.hold).toBeUndefined();
-    // Not in the back matter either.
-    expect(parseReport(`${REPORT}\n\nThe tubing hill is on hold today.`, tz)?.hold).toBeUndefined();
+  it("keeps the mountain's status: closed, delayed, reopening", () => {
+    expect(
+      leavesIn(
+        "<p>The summit is closed today.</p><p>Avalanche control is delaying the upper mountain.</p><p>The north side reopens at 11.</p>",
+      ),
+    ).toEqual([
+      "The summit is closed today. Avalanche control is delaying the upper mountain. The north side reopens at 11.",
+    ]);
+    expect(leavesIn("<p>Snow showers will pass by noon. Powder day is here!</p>")).toEqual([
+      "Snow showers will pass by noon. Powder day is here!",
+    ]);
+  });
+
+  it("notices a hold, an aside's too, and only a real one", () => {
+    const held = WRITTEN.replace("once patrol finishes", "but the summit is on wind hold");
+    expect(parseReports(reportOf(held), tz)?.hold).toBe(true);
+    const advised = WRITTEN.replace("Expect thin coverage", "The ridge chair is on wind hold");
+    expect(parseReports(reportOf(advised), tz)?.hold).toBe(true);
+    const holding = WRITTEN.replace("once patrol finishes", "and the snow is holding up well");
+    expect(parseReports(reportOf(holding), tz)?.hold).toBeUndefined();
+    // Not in the back matter.
+    const lot = WRITTEN.replace("the overflow lot opens at 8", "the tubing hill is on hold");
+    expect(parseReports(reportOf(lot), tz)?.hold).toBeUndefined();
   });
 
   it("reads a report with no written part: the numbers alone", () => {
-    const bare = REPORT.split("Written Report Information:")[0];
-    const r = parseReport(bare, tz);
+    const r = parseReports(reportOf(""), tz);
     expect(r).toMatchObject({ base: 48, new24: 7 });
     expect(r?.excerpt).toBeUndefined();
     expect(r?.leaves).toBeUndefined();
   });
 
+  it("takes any report only where none says where it's from; centimeters as inches", () => {
+    const bare = JSON.stringify([
+      post({ location: null, base_depth: 127, unit_of_measurement: "CM" }),
+    ]);
+    expect(parseReports(bare, tz)?.base).toBe(50);
+    // A place given as a plain word still counts.
+    const words = JSON.stringify([
+      post({ location: "Other", date: "2026-12-12 08:00:00", base_depth: 1 }),
+      post({ location: "Primary" }),
+    ]);
+    expect(parseReports(words, tz)?.base).toBe(48);
+  });
+
   it("isn't fooled by something else", () => {
-    expect(parseReport("Service unavailable", tz)).toBeUndefined();
+    expect(parseReports("Service unavailable", tz)).toBeUndefined();
+    expect(parseReports("{}", tz)).toBeUndefined();
+    expect(
+      parseReports(JSON.stringify([post({ location: { name: "Other" } })]), tz),
+    ).toBeUndefined();
+  });
+});
+
+describe("writtenOf", () => {
+  it("sets the HTML as paragraphs, keeping its bold and every space", () => {
+    expect(
+      writtenOf("<p><strong>Up:</strong> We spin <b>A,&nbsp;B</b> &amp; C.<br>Then D.</p><p>E</p>"),
+    ).toBe("**Up:** We spin **A, B** & C.\nThen D.\n\nE\n\n");
+  });
+
+  it("reads entities, and leaves out any it can't", () => {
+    expect(writtenOf("1&frac12;&quot; &#8220;caf&eacute;&#x201D; &bogus;&#99999999;")).toBe(
+      '1½" “café” ',
+    );
+  });
+});
+
+describe("the written report's sections", () => {
+  it("ends an aside section at the next heading, of any kind", () => {
+    expect(
+      leavesOf(
+        "Six inches fell.\n\n**Parking:**\n\nLots fill.\n\n**Sunday, Dec. 13 7:00 a.m.**\n\nGroomers hit every run.",
+      ),
+    ).toEqual(["Six inches fell. Groomers hit every run."]);
+  });
+
+  it("sets aside a labeled paragraph whatever the label's first word, and after a line break", () => {
+    expect(
+      leavesOf(
+        "Lifts open at nine.\n**Today's Events:** The snow sculptures are on the lift plaza.",
+      ),
+    ).toEqual(["Lifts open at nine."]);
+  });
+
+  it("never breaks a sentence at a month", () => {
+    expect(leavesOf("Opening Dec. 12 with six lifts spinning.")).toEqual([
+      "Opening Dec. 12 with six lifts spinning.",
+    ]);
   });
 });
 
@@ -108,7 +184,7 @@ describe("excerptOf", () => {
     ).toBe("We got 3.5″ overnight. Groomers hit No. 5 and Mt. Pine runs at 7 a.m. sharp.");
   });
 
-  it("leaves out a greeting, keeping the first sentence only if nothing else is about the mountain", () => {
+  it("leaves out a greeting", () => {
     expect(excerptOf("Good morning, everyone! Lifts open at nine.")).toBe("Lifts open at nine.");
     expect(excerptOf("Good morning! Lots of snow.")).toBe("Lots of snow.");
   });
@@ -316,21 +392,21 @@ describe("leavesOf", () => {
     expect(leaves[0].endsWith("…")).toBe(true);
   });
 
-  it("leaves out a whole paragraph that sells, snow and all", () => {
+  it("leaves out a sentence that sells, never the snow beside it", () => {
     expect(
       leavesOf("Fresh snow on every run. Season passes are on sale today.\n\nLifts open at nine."),
+    ).toEqual(["Fresh snow on every run. Lifts open at nine."]);
+  });
+
+  it("leaves out what the staff set aside, by its label", () => {
+    expect(
+      leavesOf("Lifts open at nine.\n\n**Reminder:** Passholders ski first, and the snow is deep."),
     ).toEqual(["Lifts open at nine."]);
   });
 
-  it("falls back to the first sentence when only the snow's temperature is named", () => {
-    expect(leavesOf("The snow temperature is cold. Bring wax.")).toEqual([
-      "The snow temperature is cold.",
-    ]);
-  });
-
-  it("gives the report's first leaf as its excerpt", () => {
-    const r = parseReport(REPORT, tz)!;
-    expect(r.leaves?.[0]).toBe(r.excerpt);
+  it("says nothing when only the snow's temperature or an opening day is named", () => {
+    expect(leavesOf("The snow temperature is cold. Bring wax.")).toEqual([]);
+    expect(leavesOf("Happy Opening Day!")).toEqual([]);
   });
 });
 
