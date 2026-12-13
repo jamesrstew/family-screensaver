@@ -1,19 +1,12 @@
+import { useState } from "react";
 import { Ink } from "@/components/Ink";
-import { SKI_EVERY, weatherFirst } from "@/lib/carousel";
-import {
-  GUSTY,
-  hasLifts,
-  inches,
-  leafAt,
-  liftsVisit,
-  reportToday,
-  skiLine,
-  windWords,
-} from "@/lib/ski";
+import { weatherFirst } from "@/lib/carousel";
+import { GUSTY, inches, leafAt, mountainTurn, reportToday, skiLine, windWords } from "@/lib/ski";
 import { addDays, clock, dayKey, weekdayOf } from "@/lib/time";
 import type { Ski, SkiDay } from "@/lib/types";
 import { Engraving } from "../Engraving";
 import type { ViewProps } from "../parts";
+import { Live, Stills } from "./almanac-cam";
 import { Lifts } from "./almanac-lifts";
 import { Labels, Sentence, gridOf, headline, nb, type Column } from "./almanac-weather";
 import { fitType } from "./fit";
@@ -75,19 +68,22 @@ function noteOf(d: SkiDay): { text: string; loud: boolean } {
 
 export function Mountain({ snapshot, now, slide, since = 0 }: ViewProps & { since?: number }) {
   const ski = snapshot.ski;
+  // Decided as the slide begins (each mounts fresh), so it never turns mid-slot:
+  // at noon, or when the lifts or cameras come or go.
+  const [{ turn, morning }] = useState(() => ({
+    turn: mountainTurn(slide, ski, now, snapshot.timeZone),
+    morning: weatherFirst(now.getTime(), snapshot.timeZone),
+  }));
   if (!ski) return null;
-  // On home, which visit this is (the mountain comes every SKI_EVERY cycles): each holds one leaf.
-  const visit = slide?.kind === "ski" ? Math.floor(slide.n / SKI_EVERY) : undefined;
-  const morning = weatherFirst(now.getTime(), snapshot.timeZone);
-  // Mornings on home, every other visit is the lifts' (the report's leaves turn on the others).
-  if (liftsVisit(slide, ski, now, snapshot.timeZone))
-    return <Lifts ski={ski} now={now} tz={snapshot.timeZone} />;
-  const leafVisit = morning && visit != null && hasLifts(ski) ? Math.floor(visit / 2) : visit;
-  return morning ? (
-    <Morning ski={ski} now={now} tz={snapshot.timeZone} leafOf={{ visit: leafVisit, since }} />
-  ) : (
-    <Afternoon ski={ski} now={now} tz={snapshot.timeZone} />
+  // On home, mornings, the visits take turns (report, lifts, cameras); the report turns a leaf each round.
+  if (turn?.turn === "lifts") return <Lifts ski={ski} now={now} tz={snapshot.timeZone} />;
+  if (!morning) return <Afternoon ski={ski} now={now} tz={snapshot.timeZone} />;
+  const report = (
+    <Morning ski={ski} now={now} tz={snapshot.timeZone} leafOf={{ visit: turn?.round, since }} />
   );
+  if (turn?.turn === "cam") return <Live ski={ski} fallback={report} />;
+  if (turn?.turn === "stills") return <Stills ski={ski} fallback={report} />;
+  return report;
 }
 
 /** From noon: the next five ski days, from tomorrow, as the weather's week. */

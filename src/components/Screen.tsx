@@ -55,7 +55,8 @@ import { NotebookPage } from "@/views/NotebookPage";
 import { NightGame, SportsPage } from "@/views/SportsPage";
 import { Lifts } from "@/views/designs/almanac-lifts";
 import { Mountain } from "@/views/designs/almanac-ski";
-import { hasLifts, inSeason, liftsVisit, skiCue } from "@/lib/ski";
+import { useCovered } from "./cover";
+import { hasLifts, inSeason, skiCue } from "@/lib/ski";
 import { TeamPage, stubTeam } from "@/views/TeamPage";
 import { useTeam, type TeamRef } from "./useTeam";
 import { WeatherPage } from "@/views/WeatherPage";
@@ -330,6 +331,8 @@ export function Screen({
   // The weather view someone asked for by name ("hourly"); otherwise ?weather=.
   const [view0, setView0] = useState<WeatherView | null>(null);
   const fromUrl = useAsked();
+  // The lifts or a camera on screen, drawn on their own paper: the sky steps away.
+  const covered = useCovered();
   // Home's games slide: by day, the agenda; by night, only a family game
   // under way or about to start, alone (§4). Decided as each cycle begins,
   // so a slide never turns mid-slot when a game ends or the night falls.
@@ -660,14 +663,9 @@ export function Screen({
             fades back in (and carries on) instead of cutting. */}
         {kit?.Sky ? (
           <kit.Sky
-            // The lifts are drawn on the mountain's own paper, asked for or as home's slide.
+            // The lifts and the cameras take the whole sheet, asked for or as home's slide, while they show.
             hidden={
-              !drawn ||
-              natureBusy ||
-              shown === "nature" ||
-              sports ||
-              shown === "lifts" ||
-              liftsVisit(slide, snapshot.ski, now, tz)
+              !drawn || natureBusy || shown === "nature" || sports || shown === "lifts" || covered
             }
             w={snapshot.weather}
             now={now}

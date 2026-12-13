@@ -1,3 +1,4 @@
+import { useCover } from "@/components/cover";
 import { Ink } from "@/components/Ink";
 import { GUSTY, lineOf } from "@/lib/ski";
 import { forestOf, labelsOf, towersOf, type Label } from "@/lib/ski-map";
@@ -53,6 +54,8 @@ function asOf(at: string, now: Date, tz: string): string {
 export function Lifts({ ski, now, tz }: { ski: Ski; now: Date; tz: string }) {
   const map = ski.map;
   const lifts = ski.lifts ?? [];
+  // Drawn on the mountain's own paper: the sky steps away.
+  useCover(Boolean(map && lifts.length));
   // A blip in the feed leaves nothing to say, never "no lifts running".
   if (!map || !lifts.length) return null;
   const drawn = lifts

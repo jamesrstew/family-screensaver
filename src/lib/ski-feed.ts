@@ -1,6 +1,14 @@
 import "server-only";
 import { cacheLife } from "next/cache";
-import { liftWinds, parseLifts, parseMap, parseReports, parseSensors, skiDays } from "./ski";
+import {
+  liftWinds,
+  parseLifts,
+  parseMap,
+  parseReports,
+  parseSensors,
+  skiDays,
+  streamOf,
+} from "./ski";
 import { within } from "./within";
 import type { Ski } from "./types";
 
@@ -15,6 +23,8 @@ import type { Ski } from "./types";
  *   SKI_SENSORS      "base,summit": which of the feed's sensors are which
  *   SKI_LIFTS_URL    its lifts and their status, as the resort's JSON list
  *   SKI_MAP          the mountain drawn, as JSON (SkiMap: traced from its trail map)
+ *   SKI_CAM_URL      its camera's live stream (a YouTube address)
+ *   SKI_STILLS       its cameras' stills, comma-separated (JPEGs, current whenever asked)
  * Unset name or report: no mountain; unset sensors: no line for them. Each
  * feed fails on its own, within its own few seconds. The mountain is taken to
  * keep the family's time (HOME_TIME_ZONE): its report's hour, its days.
@@ -39,12 +49,18 @@ export function mountain() {
     .split(",")
     .map((x) => x.trim());
   const lifts = process.env.SKI_LIFTS_URL?.trim();
+  const cam = process.env.SKI_CAM_URL?.trim();
   return {
     name,
     report,
     sensors: sensors?.startsWith("https://") ? sensors : null,
     lifts: lifts?.startsWith("https://") ? lifts : null,
     map: parseMap(process.env.SKI_MAP?.trim()) ?? null,
+    cam: streamOf(cam),
+    stills: (process.env.SKI_STILLS ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter((x) => x.startsWith("https://")),
     at: at ? { lat: at[0], lon: at[1] } : null,
     feet: feet ? { base: feet[0], summit: feet[1] } : null,
     names: { base: baseName, summit: summitName },
@@ -145,5 +161,7 @@ export async function getSki(timeZone: string, today: string): Promise<Ski | nul
     liftsRead: lifts ? new Date().toISOString() : null,
     winds: lifts ? liftWinds(lifts.lifts, read) : {},
     map: m.map,
+    cam: m.cam,
+    stills: m.stills.length ? m.stills : null,
   };
 }

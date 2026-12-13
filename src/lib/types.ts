@@ -282,6 +282,10 @@ export type Ski = {
   /** The wind at a lift's top, where a sensor sits there, by the lift's name. */
   winds?: Record<string, SkiSensor>;
   map?: SkiMap | null;
+  /** Its camera's live stream (a YouTube video id). */
+  cam?: string | null;
+  /** Stills from all its cameras: images' addresses, each current whenever it's asked. */
+  stills?: string[] | null;
 };
 
 export type Snapshot = {
