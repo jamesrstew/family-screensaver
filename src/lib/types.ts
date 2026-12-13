@@ -3,7 +3,16 @@
 import type { WeatherView } from "./carousel";
 import type { Sound } from "./nature";
 
-export const PAGES = ["home", "weather", "week", "notebook", "sports", "nature", "ski"] as const;
+export const PAGES = [
+  "home",
+  "weather",
+  "week",
+  "notebook",
+  "sports",
+  "nature",
+  "ski",
+  "lifts",
+] as const;
 export type Page = (typeof PAGES)[number];
 
 export type Weather = {
@@ -232,6 +241,29 @@ export type SkiDay = {
   rain?: number | "all";
 };
 
+/** One of the mountain's lifts, as the resort last said: running, held (wind, mostly), or not. */
+export type SkiLift = { name: string; status: "open" | "hold" | "closed"; carpet?: boolean };
+
+type Point = [number, number];
+
+/**
+ * The mountain drawn (SKI_MAP, traced from its trail map; never in git): in
+ * the map's own units, its frame, the tree line about its open upper slopes,
+ * the shade on them as hatching, the roads round it, a ridge, the lodges, and
+ * each lift from its foot to its top, by the resort's name for it.
+ */
+export type SkiMap = {
+  /** x, y, width, height. */
+  view: [number, number, number, number];
+  treeline: Point[];
+  hatch?: string;
+  roads?: Point[][];
+  ridge?: Point[];
+  lodges?: Point[];
+  summit?: Point;
+  lifts: Record<string, [Point, Point]>;
+};
+
 /** The home mountain: its report, its weather now, its days ahead. Any part may be missing. */
 export type Ski = {
   name: string;
@@ -242,6 +274,14 @@ export type Ski = {
   code: number | null;
   isDay: boolean;
   days: SkiDay[] | null;
+  /** Its lifts, in the resort's order, and when it last said (ISO). Optional for older snapshots. */
+  lifts?: SkiLift[] | null;
+  liftsAt?: string | null;
+  /** When the server read them (ISO), so the TV can tell how long it has kept them. */
+  liftsRead?: string | null;
+  /** The wind at a lift's top, where a sensor sits there, by the lift's name. */
+  winds?: Record<string, SkiSensor>;
+  map?: SkiMap | null;
 };
 
 export type Snapshot = {

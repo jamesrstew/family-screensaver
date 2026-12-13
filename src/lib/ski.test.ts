@@ -9,6 +9,13 @@ import {
   skiCue,
   inches,
   parseReports,
+  parseLifts,
+  liftWinds,
+  parseMap,
+  hasLifts,
+  lineOf,
+  liftsVisit,
+  statusOf,
   writtenOf,
   parseSensors,
   reportToday,
@@ -425,5 +432,142 @@ describe("leafAt", () => {
     expect(leafAt(3, { since, now: since + LEAF_MS })).toBe(1);
     expect(leafAt(3, { since, now: since + 3 * LEAF_MS })).toBe(0);
     expect(leafAt(0, { since, now: since })).toBe(0);
+  });
+});
+
+describe("parseLifts", () => {
+  const list = [
+    { name: "Main Chair", status: "open", season: "winter", type: "quad", updated: 1797181396 },
+    { name: "Top Chair", status: "Wind Hold", season: "winter", type: "quad", updated: 1797100000 },
+    { name: "Back Chair", status: "closed", season: "winter", type: "triple" },
+    { name: "Little Carpet", status: "open", season: "winter", type: "carpet" },
+    { name: "Main Chair (Summer)", status: "closed", season: "summer", type: "quad" },
+  ];
+
+  it("reads the season's lifts, their status, and when one last changed", () => {
+    const r = parseLifts(JSON.stringify(list))!;
+    expect(r.lifts).toEqual([
+      { name: "Main Chair", status: "open" },
+      { name: "Top Chair", status: "hold" },
+      { name: "Back Chair", status: "closed" },
+      { name: "Little Carpet", status: "open", carpet: true },
+    ]);
+    expect(r.at).toBe(new Date(1797181396 * 1000).toISOString());
+  });
+
+  it("isn't fooled by something else", () => {
+    expect(parseLifts("nope")).toBeUndefined();
+    expect(parseLifts("[]")).toBeUndefined();
+    expect(parseLifts(JSON.stringify([{ name: 3 }]))).toBeUndefined();
+  });
+});
+
+describe("liftWinds", () => {
+  it("gives a lift the wind of the sensor that shares its name", () => {
+    const s = { temp: 20, dir: "SW", lo: 20, hi: 39 };
+    const w = liftWinds(
+      [
+        { name: "Cloud Runner", status: "closed" },
+        { name: "Ridge Express", status: "open" },
+        { name: "Bottom", status: "open" },
+      ],
+      // Too short a name to trust ("bot") gives no one its wind.
+      { cloudRunner: s, ridge: { ...s, hi: 20 }, lodge: s, bot: s },
+    );
+    expect(w).toEqual({ "Cloud Runner": s, "Ridge Express": { ...s, hi: 20 } });
+  });
+});
+
+describe("parseMap and hasLifts", () => {
+  const map = {
+    view: [0, 0, 100, 100],
+    treeline: [
+      [1, 1],
+      [2, 2],
+      [3, 1],
+    ],
+    lifts: {
+      A: [
+        [0, 0],
+        [1, 1],
+      ],
+    },
+  };
+
+  it("reads the mountain's drawing, and nothing that isn't one", () => {
+    expect(parseMap(JSON.stringify(map))?.lifts.A).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+    expect(parseMap(undefined)).toBeUndefined();
+    expect(parseMap("{")).toBeUndefined();
+    expect(parseMap(JSON.stringify({ ...map, view: [0, 0, 0, 1] }))).toBeUndefined();
+  });
+
+  it("draws the lifts only with the drawing and a lift on it", () => {
+    const ski = {
+      map: parseMap(JSON.stringify(map))!,
+      lifts: [{ name: "A", status: "open" as const }],
+    };
+    expect(hasLifts(ski as never)).toBe(true);
+    expect(hasLifts({ ...ski, lifts: [{ name: "B", status: "open" as const }] } as never)).toBe(
+      false,
+    );
+    expect(hasLifts({ ...ski, map: null } as never)).toBe(false);
+  });
+});
+
+describe("statusOf", () => {
+  it("reads the resort's words: closed is closed, opening later isn't open, and the unknown is closed", () => {
+    const cases: [string, string][] = [
+      ["open", "open"],
+      ["Open", "open"],
+      ["OPEN", "open"],
+      ["closed", "closed"],
+      ["Closed – wind", "closed"],
+      ["Closed due to wind", "closed"],
+      ["wind_hold", "hold"],
+      ["On Hold", "hold"],
+      ["Delayed", "hold"],
+      ["Opening at 10", "closed"],
+      ["Opening soon", "closed"],
+      ["Open soon", "closed"],
+      ["scheduled", "closed"],
+      ["", "closed"],
+    ];
+    for (const [words, status] of cases) expect([words, statusOf(words)]).toEqual([words, status]);
+  });
+});
+
+describe("lineOf and liftsVisit", () => {
+  const map = {
+    view: [0, 0, 100, 100] as [number, number, number, number],
+    treeline: [] as [number, number][],
+    lifts: {
+      "Big Chair": [
+        [0, 0],
+        [1, 1],
+      ] as [[number, number], [number, number]],
+    },
+  };
+
+  it("finds a lift on the drawing however its name is spaced or cased", () => {
+    expect(lineOf(map, "big  chair")).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+    expect(lineOf(map, "Small Chair")).toBeUndefined();
+  });
+
+  it("gives the lifts every other morning visit on home, never the afternoon's", () => {
+    const ski = { map, lifts: [{ name: "Big Chair", status: "open" as const }] } as never;
+    const morning = new Date("2026-12-12T17:00:00Z"); // 9 a.m. Pacific
+    const afternoon = new Date("2026-12-12T22:00:00Z"); // 2 p.m.
+    const visits = [2, 6, 10, 14].map((n) => liftsVisit({ kind: "ski", n }, ski, morning, tz));
+    expect(visits).toEqual([false, true, false, true]);
+    expect(liftsVisit({ kind: "ski", n: 6 }, ski, afternoon, tz)).toBe(false);
+    expect(
+      liftsVisit({ kind: "ski", n: 6 }, { ...(ski as object), map: null } as never, morning, tz),
+    ).toBe(false);
   });
 });

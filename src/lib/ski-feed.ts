@@ -1,6 +1,6 @@
 import "server-only";
 import { cacheLife } from "next/cache";
-import { parseReports, parseSensors, skiDays } from "./ski";
+import { liftWinds, parseLifts, parseMap, parseReports, parseSensors, skiDays } from "./ski";
 import { within } from "./within";
 import type { Ski } from "./types";
 
@@ -13,6 +13,8 @@ import type { Ski } from "./types";
  *   SKI_AT           "lat,lon" for the forecast
  *   SKI_FEET         "base,summit" in feet (the forecast is asked at mid-mountain)
  *   SKI_SENSORS      "base,summit": which of the feed's sensors are which
+ *   SKI_LIFTS_URL    its lifts and their status, as the resort's JSON list
+ *   SKI_MAP          the mountain drawn, as JSON (SkiMap: traced from its trail map)
  * Unset name or report: no mountain; unset sensors: no line for them. Each
  * feed fails on its own, within its own few seconds. The mountain is taken to
  * keep the family's time (HOME_TIME_ZONE): its report's hour, its days.
@@ -36,10 +38,13 @@ export function mountain() {
   const [baseName = "", summitName = ""] = (process.env.SKI_SENSORS ?? "")
     .split(",")
     .map((x) => x.trim());
+  const lifts = process.env.SKI_LIFTS_URL?.trim();
   return {
     name,
     report,
     sensors: sensors?.startsWith("https://") ? sensors : null,
+    lifts: lifts?.startsWith("https://") ? lifts : null,
+    map: parseMap(process.env.SKI_MAP?.trim()) ?? null,
     at: at ? { lat: at[0], lon: at[1] } : null,
     feet: feet ? { base: feet[0], summit: feet[1] } : null,
     names: { base: baseName, summit: summitName },
@@ -50,6 +55,15 @@ async function text(url: string): Promise<string> {
   "use cache";
   // The report comes once a morning, the sensors every few minutes.
   cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  const res = await fetch(url, { signal: AbortSignal.timeout(FEED_MS) });
+  if (!res.ok) throw new Error(`ski feed ${res.status}`);
+  return res.text();
+}
+
+/** A feed that changes through the day (the lifts): read again every couple of minutes. */
+async function live(url: string): Promise<string> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 120, expire: 900 });
   const res = await fetch(url, { signal: AbortSignal.timeout(FEED_MS) });
   if (!res.ok) throw new Error(`ski feed ${res.status}`);
   return res.text();
@@ -92,12 +106,14 @@ export async function getSki(timeZone: string, today: string): Promise<Ski | nul
   const m = mountain();
   if (!m) return null;
   const mid = m.feet ? ((m.feet.base + m.feet.summit) / 2) * 0.3048 : null;
-  const [report, sensors, sky] = await Promise.all([
+  const [report, sensors, sky, liftsText] = await Promise.all([
     quiet("report", within(text(m.report), FEED_MS)),
-    m.sensors && (m.names.base || m.names.summit)
+    m.sensors && (m.names.base || m.names.summit || (m.lifts && m.map))
       ? quiet("sensors", within(text(m.sensors), FEED_MS))
       : null,
     m.at ? quiet("forecast", within(forecast(m.at.lat, m.at.lon, mid, timeZone), FEED_MS)) : null,
+    // The lifts are drawn only on the mountain's drawing.
+    m.lifts && m.map ? quiet("lifts", within(live(m.lifts), FEED_MS)) : null,
   ]);
   let parsed = null;
   try {
@@ -107,6 +123,7 @@ export async function getSki(timeZone: string, today: string): Promise<Ski | nul
     console.error("[ski] report unreadable", err);
   }
   const read = sensors ? parseSensors(sensors) : {};
+  const lifts = liftsText ? parseLifts(liftsText) : undefined;
   let days = null;
   try {
     // Asked in inches, the freezing level comes in feet; in anything else, rain is left unsaid.
@@ -123,5 +140,10 @@ export async function getSki(timeZone: string, today: string): Promise<Ski | nul
     code: typeof sky?.current?.weather_code === "number" ? sky.current.weather_code : null,
     isDay: sky?.current?.is_day !== 0,
     days: days?.length ? days : null,
+    lifts: lifts?.lifts ?? null,
+    liftsAt: lifts?.at ?? null,
+    liftsRead: lifts ? new Date().toISOString() : null,
+    winds: lifts ? liftWinds(lifts.lifts, read) : {},
+    map: m.map,
   };
 }

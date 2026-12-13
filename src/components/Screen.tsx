@@ -47,14 +47,15 @@ import {
 } from "@/lib/nature";
 import { hashOf } from "@/lib/organic";
 import { dayKey, moodOf, parts, twilightOf, type Mood } from "@/lib/time";
-import { PAGES, type Asks, type Snapshot, type Page } from "@/lib/types";
+import { PAGES, type Asks, type Snapshot, type Page, type Ski } from "@/lib/types";
 import { runTool } from "@/lib/voice-tools";
 import { HomePage } from "@/views/HomePage";
 import { NightPage } from "@/views/NightPage";
 import { NotebookPage } from "@/views/NotebookPage";
 import { NightGame, SportsPage } from "@/views/SportsPage";
+import { Lifts } from "@/views/designs/almanac-lifts";
 import { Mountain } from "@/views/designs/almanac-ski";
-import { inSeason, skiCue } from "@/lib/ski";
+import { hasLifts, inSeason, liftsVisit, skiCue } from "@/lib/ski";
 import { TeamPage, stubTeam } from "@/views/TeamPage";
 import { useTeam, type TeamRef } from "./useTeam";
 import { WeatherPage } from "@/views/WeatherPage";
@@ -98,9 +99,14 @@ const HOLD_MS: Record<Page, number> = {
   // Asked for, nature plays clip after clip a good while, then goes home too.
   nature: 60 * 60_000,
   ski: 5 * 60_000,
+  lifts: 5 * 60_000,
 };
 
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
+// A missed refresh keeps the lifts as last read for a little while, then lets them go.
+const LIFTS_KEEP_MS = 15 * 60_000;
+const staleLifts = (ski: Ski) =>
+  !ski.liftsRead || Date.now() - Date.parse(ski.liftsRead) > LIFTS_KEEP_MS;
 // Ask often while people are up; rarely in the small hours (by the clock, not the sun).
 const ASK_EVERY_MS = { awake: 4_000, asleep: 20_000 };
 // The clock shows minutes; the carousel's turns get a timer of their own.
@@ -238,7 +244,9 @@ export function Screen({
     (askedBase === "nature" && (design !== "almanac" || clips?.length === 0)) ||
     (askedBase === "sports" && noGames && !team.view && !team.pending) ||
     // Asked for out of season (or with no mountain), the mountain is home.
-    (askedBase === "ski" && !inSeason(snapshot.ski, now))
+    (askedBase === "ski" && !inSeason(snapshot.ski, now)) ||
+    // The lifts, likewise, and without them or the mountain's drawing.
+    (askedBase === "lifts" && !(inSeason(snapshot.ski, now) && hasLifts(snapshot.ski)))
       ? viewOf("home", mood)
       : askedBase;
   const [homeStart, setHomeStart] = useState<Start>(() => ({
@@ -433,13 +441,27 @@ export function Screen({
           ...(next.games ? {} : { games: prev.games, gamesAt: prev.gamesAt, nfl: prev.nfl }),
           // A missed mountain keeps its last report and forecast (inSeason retires
           // a report at three days); its sensors, never: an old wind misleads.
+          // Its lifts, through a blip only (a refresh or two), and never their wind.
           ski: next.ski
             ? {
                 ...next.ski,
                 report: next.ski.report ?? prev.ski?.report ?? null,
                 days: next.ski.days ?? prev.ski?.days ?? null,
+                ...(next.ski.lifts || !prev.ski?.lifts || staleLifts(prev.ski)
+                  ? {}
+                  : {
+                      lifts: prev.ski.lifts,
+                      liftsAt: prev.ski.liftsAt,
+                      liftsRead: prev.ski.liftsRead,
+                    }),
               }
-            : prev.ski,
+            : prev.ski && {
+                ...prev.ski,
+                summit: null,
+                base: null,
+                winds: {},
+                ...(staleLifts(prev.ski) ? { lifts: null } : {}),
+              },
         }));
       } catch {
         // Offline: keep printing what we have.
@@ -592,6 +614,7 @@ export function Screen({
       asked ||
       shown === "nature" ||
       shown === "ski" ||
+      shown === "lifts" ||
       // The games are set in the Almanac's face, on bare paper.
       (sports && design === "almanac"))
       ? kit
@@ -637,7 +660,15 @@ export function Screen({
             fades back in (and carries on) instead of cutting. */}
         {kit?.Sky ? (
           <kit.Sky
-            hidden={!drawn || natureBusy || shown === "nature" || sports}
+            // The lifts are drawn on the mountain's own paper, asked for or as home's slide.
+            hidden={
+              !drawn ||
+              natureBusy ||
+              shown === "nature" ||
+              sports ||
+              shown === "lifts" ||
+              liftsVisit(slide, snapshot.ski, now, tz)
+            }
             w={snapshot.weather}
             now={now}
             mood={paper}
@@ -702,6 +733,9 @@ export function Screen({
                   <Mountain {...props} />
                 ))}
               {shown === "ski" && <Mountain {...props} since={askedAt} />}
+              {shown === "lifts" && snapshot.ski ? (
+                <Lifts ski={snapshot.ski} now={now} tz={snapshot.timeZone} />
+              ) : null}
               {shown === "night" && (drawn ? <drawn.Night {...props} /> : <NightPage {...props} />)}
               {asked &&
                 (drawn ? <drawn.Weather {...props} view={asked} /> : <WeatherPage {...props} />)}

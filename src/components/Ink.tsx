@@ -112,6 +112,8 @@ type Props = {
   rest?: number;
   /** On the TV, turn (a change of `k`) by opacity alone. */
   plain?: boolean;
+  /** A whole sheet's drawing: on the TV, arrive and leave by opacity alone too (a blur that big is too much for it). */
+  sheet?: boolean;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -156,6 +158,7 @@ export function Ink({
   lag = 0,
   rest = 0,
   plain: plainTurn = false,
+  sheet = false,
   className,
   style,
   children,
@@ -362,7 +365,7 @@ export function Ink({
     const turning = !firstIn.current;
     const delay = turning ? rest : order * STAGGER_MS;
     firstIn.current = false;
-    play("in", delay, undefined, undefined, turning && plainTurn);
+    play("in", delay, undefined, undefined, sheet || (turning && plainTurn));
     return () => {
       cancelAnimationFrame(frame.current);
       window.clearTimeout(timer.current);
@@ -380,14 +383,20 @@ export function Ink({
       return;
     }
     settledK.current = false;
-    play("out", lag, () => setShown((s) => ({ k, children: s.children })), undefined, plainTurn);
+    play(
+      "out",
+      lag,
+      () => setShown((s) => ({ k, children: s.children })),
+      undefined,
+      plainTurn || sheet,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [k]);
 
   // The whole page is leaving.
   const wasLeaving = useRef(false);
   useEffect(() => {
-    if (leaving) play("out", order * STAGGER_MS * 0.4);
+    if (leaving) play("out", order * STAGGER_MS * 0.4, undefined, undefined, sheet);
     // A turn called off midway (→ then ←): the page stays, so ink it back.
     else if (wasLeaving.current) play("in", 0);
     wasLeaving.current = leaving;
