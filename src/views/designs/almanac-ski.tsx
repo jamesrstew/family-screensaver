@@ -1,10 +1,20 @@
 import { Ink } from "@/components/Ink";
 import { SKI_EVERY, weatherFirst } from "@/lib/carousel";
-import { GUSTY, inches, leafAt, reportToday, skiLine, windWords } from "@/lib/ski";
+import {
+  GUSTY,
+  hasLifts,
+  inches,
+  leafAt,
+  liftsVisit,
+  reportToday,
+  skiLine,
+  windWords,
+} from "@/lib/ski";
 import { addDays, clock, dayKey, weekdayOf } from "@/lib/time";
 import type { Ski, SkiDay } from "@/lib/types";
 import { Engraving } from "../Engraving";
 import type { ViewProps } from "../parts";
+import { Lifts } from "./almanac-lifts";
 import { Labels, Sentence, gridOf, headline, nb, type Column } from "./almanac-weather";
 import { fitType } from "./fit";
 
@@ -68,8 +78,13 @@ export function Mountain({ snapshot, now, slide, since = 0 }: ViewProps & { sinc
   if (!ski) return null;
   // On home, which visit this is (the mountain comes every SKI_EVERY cycles): each holds one leaf.
   const visit = slide?.kind === "ski" ? Math.floor(slide.n / SKI_EVERY) : undefined;
-  return weatherFirst(now.getTime(), snapshot.timeZone) ? (
-    <Morning ski={ski} now={now} tz={snapshot.timeZone} leafOf={{ visit, since }} />
+  const morning = weatherFirst(now.getTime(), snapshot.timeZone);
+  // Mornings on home, every other visit is the lifts' (the report's leaves turn on the others).
+  if (liftsVisit(slide, ski, now, snapshot.timeZone))
+    return <Lifts ski={ski} now={now} tz={snapshot.timeZone} />;
+  const leafVisit = morning && visit != null && hasLifts(ski) ? Math.floor(visit / 2) : visit;
+  return morning ? (
+    <Morning ski={ski} now={now} tz={snapshot.timeZone} leafOf={{ visit: leafVisit, since }} />
   ) : (
     <Afternoon ski={ski} now={now} tz={snapshot.timeZone} />
   );

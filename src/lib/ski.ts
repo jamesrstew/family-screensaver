@@ -1,6 +1,7 @@
-import { weatherFirst } from "./carousel";
+import { SKI_EVERY, weatherFirst, type Slide } from "./carousel";
 import { addDays, dayKey, parts, weekdayOf } from "./time";
-import type { Ski, SkiDay, SkiReport, SkiSensor } from "./types";
+import { z } from "zod";
+import type { Ski, SkiDay, SkiLift, SkiMap, SkiReport, SkiSensor } from "./types";
 
 /*
  * The home mountain, in ski season: its staff's morning report, its sensors,
@@ -415,3 +416,111 @@ const COMPASS: Record<string, string> = {
 /** The report is the morning's: published today, by the family's clock. */
 export const reportToday = (r: SkiReport | null, today: string, timeZone: string) =>
   Boolean(r && dayKey(new Date(r.at), timeZone) === today);
+
+/**
+ * A lift's status in the resort's words, as the page draws it: running, held
+ * (waiting on the wind, or delayed), or not. Closed is closed, whatever the
+ * reason; opening later isn't open yet; anything else unknown is closed.
+ */
+export function statusOf(s: string): SkiLift["status"] {
+  const w = s.toLowerCase().replace(/[_-]+/g, " ").trim();
+  if (/\bclos/.test(w)) return "closed";
+  if (/\b(hold|delay)/.test(w)) return "hold";
+  if (/^open\b(?!ing)/.test(w) && !/\b(soon|at|later)\b/.test(w)) return "open";
+  return "closed";
+}
+
+/**
+ * The mountain's lifts, from the resort's list of them (JSON): the season's
+ * only, in its order, and when it last changed one. Undefined if it isn't one.
+ */
+export function parseLifts(text: string): { lifts: SkiLift[]; at: string | null } | undefined {
+  let list: unknown;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(list)) return undefined;
+  const lifts: SkiLift[] = [];
+  let at = 0;
+  for (const l of list as Record<string, unknown>[]) {
+    if (!l || typeof l.name !== "string" || typeof l.status !== "string") continue;
+    // A summer lift (the bike park's) isn't the winter mountain's.
+    if (typeof l.season === "string" && l.season.toLowerCase() !== "winter") continue;
+    const carpet = l.type === "carpet" || undefined;
+    lifts.push({ name: l.name.trim(), status: statusOf(l.status), ...(carpet ? { carpet } : {}) });
+    if (typeof l.updated === "number" && l.updated > at) at = l.updated;
+  }
+  if (!lifts.length) return undefined;
+  return { lifts, at: at ? new Date(at * 1000).toISOString() : null };
+}
+
+const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * The wind at each lift's top, where a sensor shares the lift's name ("summit"
+ * for Summit, "ridgeRunner" for Ridge Runner): the sensors that sit up top.
+ */
+export function liftWinds(
+  lifts: SkiLift[],
+  sensors: Record<string, SkiSensor>,
+): Record<string, SkiSensor> {
+  const out: Record<string, SkiSensor> = {};
+  const named = Object.entries(sensors).map(([k, v]) => [bare(k), v] as const);
+  for (const l of lifts) {
+    const n = bare(l.name);
+    const hit = named.find(([k]) => k.length >= 4 && (n === k || n.startsWith(k)));
+    if (hit) out[l.name] = hit[1];
+  }
+  return out;
+}
+
+const Pt = z.tuple([z.number(), z.number()]);
+const MapShape = z.object({
+  view: z.tuple([z.number(), z.number(), z.number().positive(), z.number().positive()]),
+  treeline: z.array(Pt).min(3),
+  hatch: z.string().max(40_000).optional(),
+  roads: z.array(z.array(Pt)).optional(),
+  ridge: z.array(Pt).optional(),
+  lodges: z.array(Pt).optional(),
+  summit: Pt.optional(),
+  lifts: z.record(z.string(), z.tuple([Pt, Pt])),
+});
+
+/** The mountain's drawing (SKI_MAP, JSON). Undefined if it isn't one. */
+export function parseMap(text: string | undefined): SkiMap | undefined {
+  if (!text) return undefined;
+  try {
+    const m = MapShape.safeParse(JSON.parse(text));
+    return m.success ? m.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A lift's line on the mountain's drawing, by its name however it's spaced or cased. */
+export function lineOf(map: SkiMap, name: string): SkiMap["lifts"][string] | undefined {
+  if (map.lifts[name]) return map.lifts[name];
+  const n = bare(name);
+  return Object.entries(map.lifts).find(([k]) => bare(k) === n)?.[1];
+}
+
+/** Whether the lifts can be drawn: some of them, and the mountain to draw them on. */
+export const hasLifts = (ski: Ski | null | undefined): boolean =>
+  Boolean(ski?.map && ski.lifts?.some((l) => lineOf(ski.map!, l.name)));
+
+/**
+ * Whether a home slide is the lifts': in the morning the mountain's visits
+ * take turns, the report's and then the lifts'.
+ */
+export const liftsVisit = (
+  slide: Slide | null | undefined,
+  ski: Ski | null | undefined,
+  now: Date,
+  timeZone: string,
+): boolean =>
+  slide?.kind === "ski" &&
+  weatherFirst(now.getTime(), timeZone) &&
+  hasLifts(ski) &&
+  Math.floor(slide.n / SKI_EVERY) % 2 === 1;
