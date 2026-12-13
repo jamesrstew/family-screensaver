@@ -46,16 +46,16 @@ export function wallTime(local: string, timeZone: string): string | undefined {
   return new Date(t).toISOString();
 }
 
-const num = (text: string, label: string): number | undefined => {
-  const m = text.match(new RegExp(`${label}:\\s*(-?\\d+(?:\\.\\d+)?)`, "i"));
-  return m ? Math.round(Number(m[1])) : undefined;
-};
-
-// Paragraphs about the mountain, not the shop.
-const SELLS =
-  /season pass|passholder|\bpass(es)? (are |is )?on sale|\bsale\b|ticket|caf[eé]|menu|lunch|lesson|rental|https?:|\]\(/i;
+// Sentences about anything but the snow: selling, the lodge, events, instructions.
+const ASIDE_SENTENCE =
+  /(season|day|ski|lift) pass|pass(es)? (are|is)\b|buy|passholder|\bsale\b|ticket|\bshop|caf[eé]|menu|lunch|lesson|rental|\bdemos?\b|retail|deadline|reservation|waiver|polic(y|ies)|parking|shuttle|restroom|celebrat|giveaway|\bDJ\b|\btoast\b|banner|first chair|https?:|\]\(|(found|click|shop|book|sign up)\b.*\bhere\b|do not enter|check the|be sure|please (review|adhere|visit|remember)|exercise caution|in control/i;
+// A paragraph or section the staff set aside by its label ("Heads Up:", "Lodge Hours:", "Parking:").
+const ASIDE_LABEL =
+  /^[^.:!?]{0,30}\b(be advised|amenities|reminders?|parking|uphill|polic(y|ies)|notice|important|heads up|events?|lodging|dining|food|shop|deals?|safety|announcements?|know before|hours|tickets?|guest services)\b[^.:!?]{0,30}:/i;
+// An update's time stamp ("7:00am Update:", "8:00am -"): the page's header gives the hour.
+const STAMP = /^\d{1,2}(:\d\d)?\s*(am|pm|a\.m\.|p\.m\.)\s*(update)?\s*[-–—:]*\s*/i;
 const TERRAIN =
-  /\b(snow|groom|cord|lift|trail|runs?\b|terrain|wind(?!ow)|powder|track|open|hold|coverage|chair)|\d″|\binch/i;
+  /\b(snow(fall|s|ing|pack)?\b|groom|cord|lift|trail|runs?\b|terrain|wind(?!ow)|powder|track|(re-?)?open(s|ed|ing)?\b(?! day)|clos(ed|es|ure)|delay|avalanche|control work|summit|upper mountain|visibility|ic[ey]\b|hold|coverage|chair|boundar)|\d″|\binch/i;
 export const EXCERPT_MAX = 280;
 const HOLD = /\b(wind|weather) holds?\b|\bon (a )?(wind |weather )?hold\b/i;
 
@@ -67,7 +67,7 @@ export function tidy(s: string): string {
     .replace(/-?\d+\s*\*\s*C\s*\/\s*(-?\d+)\s*\*\s*F/gi, "$1°")
     .replace(/(-?\d+)\s*\*\s*F\s*\/\s*-?\d+\s*\*\s*C/gi, "$1°")
     .replace(/(-?\d+)\s*\*\s*F\b/gi, "$1°")
-    .replace(/(\d)"/g, "$1″")
+    .replace(/(\d)["”]/g, "$1″")
     .replace(/"([^"]*)"/g, "“$1”")
     .replace(/\.\.\./g, "…")
     .replace(/\s+/g, " ")
@@ -75,7 +75,8 @@ export function tidy(s: string): string {
 }
 
 // Periods that don't end a sentence: abbreviations ("10 a.m.", "No. 5") and decimals ("3.5").
-const ABBR = /\b(a\.m|p\.m|Mt|St|Dr|Jr|No|vs|approx|ft)\.|\d\.\d/gi;
+const ABBR =
+  /\b(a\.m|p\.m|Mt|St|Dr|Jr|No|vs|approx|ft|Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)\.|\d\.\d/gi;
 // A one-dot leader stands in for their periods while the sentences are found.
 const DOT = "․";
 
@@ -84,44 +85,50 @@ const sentences = (p: string) =>
     .map((s) => s.trim().replaceAll(DOT, "."))
     .filter(Boolean);
 
-/** The written report's paragraphs about the mountain: none that sells, no back matter. */
-function parasOf(written: string): string[] {
-  const paras: string[] = [];
-  for (const block of written.split(/\n\s*\n/)) {
+/**
+ * The written report's paragraphs, tidied, without their time stamps, each
+ * marked if the staff set it aside by its label (an advisory, the amenities,
+ * a reminder). A labeled section ("**Parking:**" alone) is left out whole, up
+ * to the next heading of any kind.
+ */
+function parasOf(written: string): { text: string; aside: boolean }[] {
+  const paras: { text: string; aside: boolean }[] = [];
+  let section = false;
+  for (const block of written.split(/\n/)) {
     const b = block.trim();
     if (!b) continue;
-    // A heading ("**Parking:**") starts the back matter.
-    if (/^\*\*[^*]+:\*\*$/.test(b)) break;
-    // A date line ("**Monday, January 4th 7:00 a.m.**").
-    if (/^\*\*[^*]+\*\*$/.test(b)) continue;
-    if (!SELLS.test(b)) paras.push(b);
+    // A heading ("**Parking:**") or a date line ("**Monday, January 4th 7:00 a.m.**").
+    if (/^\*\*[^*]+\*\*:?$/.test(b)) {
+      const label = tidy(b).replace(STAMP, "");
+      section = label.endsWith(":") && ASIDE_LABEL.test(label);
+      continue;
+    }
+    if (section) continue;
+    const text = tidy(b).replace(STAMP, "");
+    paras.push({ text, aside: ASIDE_LABEL.test(text) });
   }
   return paras;
 }
-
-/** The first of them about the snow and the terrain. */
-export const terrainOf = (written: string): string | undefined =>
-  parasOf(written).find((p) => TERRAIN.test(p));
 
 /** The most leaves the report is turned through: the gist, not the whole. */
 export const MAX_LEAVES = 5;
 
 /**
  * The written report as leaves the page turns through, each a sentence or two
- * up to EXCERPT_MAX: every sentence about the snow and the terrain, from all
- * its paragraphs about the mountain, in order (the page shows the temperature
- * already, and a greeting says nothing); the first sentence alone if none is.
+ * up to EXCERPT_MAX: every sentence about the snow and the terrain, in order,
+ * from every paragraph not set aside; never selling, the lodge, an event, or
+ * an instruction (the page shows the temperature already, and a greeting says
+ * nothing).
  */
 export function leavesOf(written: string, max = EXCERPT_MAX): string[] {
-  const paras = parasOf(written);
-  const first = terrainOf(written);
-  if (!first) return [];
-  const about = (s: string) => TERRAIN.test(s.replace(/snow temp\w*/i, ""));
-  // From the first paragraph about the mountain on.
-  const all = paras.slice(paras.indexOf(first)).flatMap((p) => sentences(tidy(p)));
-  const keep = all.filter(about);
+  const about = (s: string) =>
+    TERRAIN.test(s.replace(/snow temp\w*/i, "")) && !ASIDE_SENTENCE.test(s);
+  const keep = parasOf(written)
+    .filter((p) => !p.aside)
+    .flatMap((p) => sentences(p.text))
+    .filter(about);
   const leaves: string[] = [];
-  for (const s of keep.length ? keep : all.slice(0, 1)) {
+  for (const s of keep) {
     const cut = s.length > max ? `${s.slice(0, max - 3).replace(/\s+\S*$/, "")}…` : s;
     const last = leaves.at(-1);
     if (last && last.length + 1 + cut.length <= max) leaves[leaves.length - 1] = `${last} ${cut}`;
@@ -144,29 +151,116 @@ export function leafAt(count: number, o: { visit?: number; since: number; now: n
   return ((k % count) + count) % count;
 }
 
-/** The report's first leaf (it now may reach past the first paragraph about the mountain). */
+/** The report's first leaf. */
 export const excerptOf = (written: string, max = EXCERPT_MAX): string | undefined =>
   leavesOf(written, max)[0];
 
-/** The report, from the resort's plain-text feed. Undefined if it isn't one. */
-export function parseReport(text: string, timeZone: string): SkiReport | undefined {
-  const published = text.match(/Published Date:\s*([\d-]+ [\d:]+)/i)?.[1];
-  const at = published && wallTime(published, timeZone);
-  if (!at) return undefined;
-  const written = text.split(/Written Report Information:/i)[1] ?? "";
-  const report: SkiReport = {
+const ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  deg: "°",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  eacute: "é",
+  prime: "′",
+  Prime: "″",
+  times: "×",
+};
+
+const codePoint = (n: number) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+
+/** A report's HTML as plain paragraphs, its bold kept as "**" (the labels and headings). */
+export function writtenOf(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(strong|b)\b[^>]*>/gi, "**")
+    .replace(/<\/(p|li|h\d|div)>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(#x[\da-f]+|#\d+|[a-z][a-z\d]*);/gi, (_, e: string) =>
+      e[0] !== "#"
+        ? (ENTITIES[e] ?? ENTITIES[e.toLowerCase()] ?? "")
+        : codePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1))),
+    )
+    .replace(/[ \t ]+/g, " ")
+    .replace(/\*\*[ ]*\*\*/g, " ");
+}
+
+type Posted = {
+  date?: unknown;
+  location?: { name?: unknown } | string | null;
+  report?: unknown;
+  amount?: unknown;
+  base_depth?: unknown;
+  unit_of_measurement?: unknown;
+  author?: { name?: unknown } | null;
+  computed?: Record<string, unknown> | null;
+};
+
+/** The resort tags the mountain's own reports "Primary" (not, say, its cross-country center's). */
+const PRIMARY = /^primary$/i;
+
+/**
+ * The mountain's latest report, from the resort's list of them (JSON, each
+ * tagged with where it's from). Undefined if it isn't one.
+ */
+export function parseReports(text: string, timeZone: string): SkiReport | undefined {
+  let list: unknown;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(list)) return undefined;
+  const posts = (list as Posted[]).filter(
+    (p) => p && typeof p === "object" && typeof p.date === "string",
+  );
+  const where = (p: Posted) =>
+    typeof p.location === "string" ? p.location : String(p.location?.name ?? "");
+  // Only the mountain's; any only where no report says where it's from at all.
+  const placed = posts.some((p) => p.location != null);
+  const ours = posts
+    .filter((p) => !placed || PRIMARY.test(where(p)))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (placed && posts.length && !ours.length) console.warn("[ski] no report is the mountain's");
+  const post = ours[0];
+  const at = post && wallTime(String(post.date), timeZone);
+  if (!post || !at) return undefined;
+  const cm = /^c(m|entim)/i.test(String(post.unit_of_measurement ?? ""));
+  const n = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.round(cm ? v / 2.54 : v) : undefined;
+  // The staff's own measure of the new snow (the resort's computed day totals lag behind it).
+  const new24 = n(post.amount);
+  // Two days' snow: this report's and the day before's.
+  const before = ours.find(
+    (p) => String(p.date).slice(0, 10) === addDays(String(post.date).slice(0, 10), -1),
+  );
+  const prior = before ? n(before.amount) : undefined;
+  const written = typeof post.report === "string" ? writtenOf(post.report) : "";
+  const author = typeof post.author?.name === "string" ? post.author.name.trim() : "";
+  return {
     at,
-    author: text.match(/Author:\s*([^\n]+)/i)?.[1]?.trim() || undefined,
-    new24: num(text, "24 Hour Total") ?? num(text, "Reported snow amount"),
-    new48: num(text, "48 Hour Total"),
-    week: num(text, "7 Day Total"),
-    base: num(text, "Base Depth"),
-    season: num(text, "Season Total"),
+    author: author || undefined,
+    new24,
+    new48: new24 != null && prior != null ? new24 + prior : undefined,
+    week: n(post.computed?.["7_day"]),
+    base: n(post.base_depth),
+    season: n(post.computed?.total),
     ...((leaves) => (leaves.length ? { excerpt: leaves[0], leaves } : {}))(leavesOf(written)),
-    // Only where the staff speak of the mountain, and only a real hold ("holding up well" isn't).
-    hold: parasOf(written).some((p) => HOLD.test(p)) || undefined,
+    // Wherever the staff say it, an advisory too; only a real hold ("holding up well" isn't).
+    hold: parasOf(written).some((p) => HOLD.test(p.text)) || undefined,
   };
-  return report;
 }
 
 /** The sensors' table ("| top | 16.6 | WSW | 11.2 | 17.7 |"), by name. */
