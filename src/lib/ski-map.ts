@@ -52,10 +52,13 @@ function edgeOf(map: SkiMap): (x: number) => number {
   };
 }
 
+/** How much larger than their row's spacing the firs are drawn: few, and big enough to read. */
+const GROW = 1.3;
+
 const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 /**
- * The forest as one engraved path: small firs, a trunk and two tiers each,
+ * The forest as one engraved path: a sparse scatter of firs, a trunk and two tiers each,
  * outside the open upper slopes, clear of the lift lines and lodges, below
  * the roads round the mountain, thinning out toward the sheet's edges, and
  * out of any place kept clear (a title).
@@ -77,15 +80,20 @@ export function forestOf(map: SkiMap, clear: [number, number, number, number][] 
       const fade =
         smooth(Math.min(p[0] - vx, vx + vw - p[0], vy + vh - p[1]) / 160) *
         smooth((p[1] - top - 4) / 50);
-      if (next() > 0.62 * fade) continue;
+      if (next() > 0.2 * fade) continue;
       if (inside(p, map.treeline)) continue;
-      if (lifts.some((l) => toSegment(p, l) < 7 + h * 0.4)) continue;
-      if ((map.lodges ?? []).some((l) => Math.hypot(p[0] - l[0], p[1] - l[1]) < 26)) continue;
+      if (lifts.some((l) => toSegment(p, l) < 7 + h * 0.4 * GROW)) continue;
+      if ((map.lodges ?? []).some((l) => Math.hypot(p[0] - l[0], p[1] - l[1]) < 26 * GROW))
+        continue;
       if (
-        clear.some(([cx, cy, cw, ch]) => p[0] > cx && p[0] < cx + cw && p[1] > cy && p[1] < cy + ch)
+        // A fir stands up from its foot: none whose crown would reach into the box.
+        clear.some(
+          ([cx, cy, cw, ch]) =>
+            p[0] > cx && p[0] < cx + cw && p[1] > cy && p[1] < cy + ch + h * GROW * 1.2,
+        )
       )
         continue;
-      out.push(fir(p, h * (0.8 + next() * 0.4)));
+      out.push(fir(p, GROW * h * (0.8 + next() * 0.4)));
     }
     y += h * 0.85;
   }

@@ -14,7 +14,9 @@ import {
   parseMap,
   hasLifts,
   lineOf,
-  liftsVisit,
+  mountainTurn,
+  playingIn,
+  streamOf,
   statusOf,
   writtenOf,
   parseSensors,
@@ -539,7 +541,7 @@ describe("statusOf", () => {
   });
 });
 
-describe("lineOf and liftsVisit", () => {
+describe("lineOf and mountainTurn", () => {
   const map = {
     view: [0, 0, 100, 100] as [number, number, number, number],
     treeline: [] as [number, number][],
@@ -559,15 +561,107 @@ describe("lineOf and liftsVisit", () => {
     expect(lineOf(map, "Small Chair")).toBeUndefined();
   });
 
-  it("gives the lifts every other morning visit on home, never the afternoon's", () => {
-    const ski = { map, lifts: [{ name: "Big Chair", status: "open" as const }] } as never;
+  it("takes turns in the morning: report, lifts, camera, each the mountain has", () => {
+    const ski = { map, lifts: [{ name: "Big Chair", status: "open" as const }] };
     const morning = new Date("2026-12-12T17:00:00Z"); // 9 a.m. Pacific
     const afternoon = new Date("2026-12-12T22:00:00Z"); // 2 p.m.
-    const visits = [2, 6, 10, 14].map((n) => liftsVisit({ kind: "ski", n }, ski, morning, tz));
-    expect(visits).toEqual([false, true, false, true]);
-    expect(liftsVisit({ kind: "ski", n: 6 }, ski, afternoon, tz)).toBe(false);
-    expect(
-      liftsVisit({ kind: "ski", n: 6 }, { ...(ski as object), map: null } as never, morning, tz),
-    ).toBe(false);
+    const turns = (s: object, at = morning) =>
+      [2, 6, 10, 14, 18, 22, 26].map((n) => mountainTurn({ kind: "ski", n }, s as never, at, tz));
+    const cam = { ...ski, cam: "abcDEF_12-x" };
+    expect(turns(cam).map((t) => t?.turn)).toEqual([
+      "report",
+      "lifts",
+      "cam",
+      "report",
+      "lifts",
+      "cam",
+      "report",
+    ]);
+    // The report turns a leaf each round, so no leaf is skipped.
+    expect(turns(cam).map((t) => t?.round)).toEqual([0, 0, 0, 1, 1, 1, 2]);
+    // No lifts to draw: the report and the camera alone.
+    expect(turns({ ...cam, map: null }).map((t) => t?.turn)).toEqual([
+      "report",
+      "cam",
+      "report",
+      "cam",
+      "report",
+      "cam",
+      "report",
+    ]);
+    // Neither: the report, a leaf a visit.
+    expect(turns({ name: "x" }).map((t) => t?.round)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    // From noon, the forecast's alone; and not a mountain slide, nothing.
+    expect(new Set(turns(cam, afternoon).map((t) => t?.turn))).toEqual(new Set(["report"]));
+    expect(mountainTurn({ kind: "weather", n: 6 } as never, cam as never, morning, tz)).toBeNull();
+    expect(mountainTurn(null, cam as never, morning, tz)).toBeNull();
+    // With the cameras' stills too: a fourth turn, after the live one.
+    const all = { ...cam, stills: ["https://example.com/a.jpg"] };
+    expect(turns(all).map((t) => t?.turn)).toEqual([
+      "report",
+      "lifts",
+      "cam",
+      "stills",
+      "report",
+      "lifts",
+      "cam",
+    ]);
+    expect(turns({ ...all, stills: [] }).map((t) => t?.turn)[3]).toBe("report");
+    expect(turns(all).map((t) => t?.round)).toEqual([0, 0, 0, 0, 1, 1, 1]);
+    // Stills but no lifts to draw: the report, the camera, the stills.
+    expect(turns({ ...all, map: null }).map((t) => t?.turn)).toEqual([
+      "report",
+      "cam",
+      "stills",
+      "report",
+      "cam",
+      "stills",
+      "report",
+    ]);
+  });
+
+  it("hears from a player whether it's playing, whichever message says so", () => {
+    expect(playingIn(JSON.stringify({ event: "initialDelivery", info: { playerState: 1 } }))).toBe(
+      true,
+    );
+    expect(playingIn(JSON.stringify({ event: "infoDelivery", info: { playerState: 1 } }))).toBe(
+      true,
+    );
+    expect(playingIn({ event: "onStateChange", info: 1 })).toBe(true);
+    // Ended, or broken: the report has the turn back.
+    expect(playingIn(JSON.stringify({ event: "onStateChange", info: 0 }))).toBe(false);
+    expect(playingIn(JSON.stringify({ event: "onError", info: 150 }))).toBe(false);
+    // Unstarted, buffering, other news, or nothing readable: nothing new.
+    for (const m of [
+      JSON.stringify({ event: "initialDelivery", info: { playerState: -1 } }),
+      JSON.stringify({ event: "infoDelivery", info: { playerState: 3 } }),
+      JSON.stringify({ event: "infoDelivery", info: { currentTime: 4 } }),
+      JSON.stringify({ event: "onReady" }),
+      "not json",
+      null,
+      42,
+    ])
+      expect(playingIn(m)).toBeNull();
+  });
+
+  it("reads a live stream's id from any way its address is written", () => {
+    const id = "abcDEF_12-x";
+    for (const url of [
+      `https://www.youtube.com/live/${id}?si=share`,
+      `https://www.youtube.com/watch?v=${id}`,
+      `https://m.youtube.com/watch?v=${id}&t=3`,
+      `https://youtu.be/${id}`,
+      `https://youtu.be/${id}/?si=share`,
+      `https://www.youtube-nocookie.com/embed/${id}`,
+    ])
+      expect(streamOf(url)).toBe(id);
+    for (const url of [
+      undefined,
+      "",
+      "not a url",
+      "https://example.com/live/abcdefg",
+      'https://www.youtube.com/live/a"b',
+    ])
+      expect(streamOf(url)).toBeNull();
   });
 });

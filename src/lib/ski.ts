@@ -510,17 +510,76 @@ export function lineOf(map: SkiMap, name: string): SkiMap["lifts"][string] | und
 export const hasLifts = (ski: Ski | null | undefined): boolean =>
   Boolean(ski?.map && ski.lifts?.some((l) => lineOf(ski.map!, l.name)));
 
+/** A live stream's video id, from any of the ways its address is written (live, watch, short, embed). */
+export function streamOf(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^(www|m)\./, "");
+    const id =
+      host === "youtu.be"
+        ? u.pathname.split("/")[1]
+        : host === "youtube.com" || host === "youtube-nocookie.com"
+          ? (u.searchParams.get("v") ?? u.pathname.match(/^\/(?:live|embed|shorts)\/([^/]+)/)?.[1])
+          : null;
+    return id && /^[\w-]{6,20}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the mountain's slide can show in the morning, in turn: its report, its lifts, its camera live, all its cameras' stills. */
+export type MountainTurn = "report" | "lifts" | "cam" | "stills";
+
 /**
- * Whether a home slide is the lifts': in the morning the mountain's visits
- * take turns, the report's and then the lifts'.
+ * Which turn a home slide is, and which round of turns (the report turns a
+ * leaf each round): in the morning the mountain's visits take turns, the
+ * report's, then the lifts', then the camera's, then the stills', each it
+ * has; from noon, the
+ * forecast's alone. Not a mountain slide: null.
  */
-export const liftsVisit = (
+export function mountainTurn(
   slide: Slide | null | undefined,
   ski: Ski | null | undefined,
   now: Date,
   timeZone: string,
-): boolean =>
-  slide?.kind === "ski" &&
-  weatherFirst(now.getTime(), timeZone) &&
-  hasLifts(ski) &&
-  Math.floor(slide.n / SKI_EVERY) % 2 === 1;
+): { turn: MountainTurn; round: number } | null {
+  if (slide?.kind !== "ski") return null;
+  const visit = Math.floor(slide.n / SKI_EVERY);
+  if (!weatherFirst(now.getTime(), timeZone)) return { turn: "report", round: visit };
+  const turns: MountainTurn[] = [
+    "report",
+    ...(hasLifts(ski) ? (["lifts"] as const) : []),
+    ...(ski?.cam ? (["cam"] as const) : []),
+    ...(ski?.stills?.length ? (["stills"] as const) : []),
+  ];
+  return { turn: turns[visit % turns.length], round: Math.floor(visit / turns.length) };
+}
+
+/**
+ * What a YouTube player's message says of its playing (its widget messages,
+ * which it sends once asked to listen): true, it plays; false, it ended or
+ * broke; null, nothing new.
+ */
+export function playingIn(data: unknown): boolean | null {
+  let d = data;
+  if (typeof d === "string") {
+    try {
+      d = JSON.parse(d);
+    } catch {
+      return null;
+    }
+  }
+  if (!d || typeof d !== "object") return null;
+  const { event, info } = d as { event?: unknown; info?: unknown };
+  if (event === "onError") return false;
+  const state =
+    event === "onStateChange"
+      ? info
+      : (event === "infoDelivery" || event === "initialDelivery") &&
+          info &&
+          typeof info === "object"
+        ? (info as { playerState?: unknown }).playerState
+        : undefined;
+  return state === 1 ? true : state === 0 ? false : null;
+}
