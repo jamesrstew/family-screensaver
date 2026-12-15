@@ -9,6 +9,8 @@ import {
   resetAmbient,
   setAudible,
   soundOf,
+  stranded,
+  checkAmbient,
   type Ctx,
 } from "./ambient";
 
@@ -41,9 +43,18 @@ describe("the clips' level", () => {
   });
 });
 
+// Time passing for the stand-in contexts' clocks.
+const clocks: ((ms: number) => void)[] = [];
+const passing = (ms: number) => {
+  clocks.forEach((tick) => tick(ms));
+  return Promise.resolve();
+};
+
 // A stand-in AudioContext that records what's made and how it's wired.
 type Fake = { connect: (to: Fake) => Fake; name: string; [k: string]: unknown };
-function fakeContext(opts: { state?: AudioContextState; failAt?: string; wakes?: boolean } = {}) {
+function fakeContext(
+  opts: { state?: AudioContextState; failAt?: string; wakes?: boolean; frozen?: boolean } = {},
+) {
   const made: string[] = [];
   const wired: string[] = [];
   const nodes: Record<string, Fake> = {};
@@ -70,7 +81,13 @@ function fakeContext(opts: { state?: AudioContextState; failAt?: string; wakes?:
   let gains = 0;
   const ctx = {
     state: opts.state ?? "running",
+    // Its clock moves only as time passes (`passing`), while it runs, unless frozen.
     currentTime: 0,
+    closed: false,
+    close() {
+      this.closed = true;
+      return Promise.resolve();
+    },
     destination: { name: "speakers", connect: () => ({}) } as unknown as Fake,
     resume() {
       if (opts.wakes) this.state = "running";
@@ -92,7 +109,15 @@ function fakeContext(opts: { state?: AudioContextState; failAt?: string; wakes?:
         release: param(),
       }),
   };
-  return { ctx: ctx as unknown as Ctx & { state: string }, made, wired, nodes };
+  clocks.push((ms) => {
+    if (ctx.state === "running" && !opts.frozen) ctx.currentTime += ms / 1000;
+  });
+  type Stand = Omit<Ctx, "currentTime" | "state"> & {
+    currentTime: number;
+    state: string;
+    closed: boolean;
+  };
+  return { ctx: ctx as unknown as Stand & Ctx, made, wired, nodes };
 }
 
 describe("the three sounds", () => {
@@ -110,14 +135,20 @@ describe("the three sounds", () => {
   });
 });
 
+// Ready an element, with time passing for the stand-in clocks, not the real one.
+const prep = (el: HTMLMediaElement, make: () => Ctx | null) => prepareAmbient(el, make, passing);
+
 describe("the ambient graph", () => {
-  beforeEach(() => resetAmbient());
+  beforeEach(() => {
+    resetAmbient();
+    clocks.length = 0;
+  });
   const video = () => ({}) as HTMLMediaElement;
 
   it("builds everything first and takes the clip last, then wires it through", async () => {
     const { ctx, made, wired, nodes } = fakeContext();
     const el = video();
-    const g = await prepareAmbient(el, () => ctx);
+    const g = await prep(el, () => ctx);
     expect(g).not.toBeNull();
     expect(made.at(-1)).toBe("source");
     expect(wired).toEqual([
@@ -128,7 +159,7 @@ describe("the ambient graph", () => {
       "source→pre",
     ]);
     // The next clip in the same window: the same graph, never captured twice.
-    expect(await prepareAmbient(el, () => ctx)).toBe(g);
+    expect(await prep(el, () => ctx)).toBe(g);
     expect(made.filter((m) => m === "source")).toHaveLength(1);
     expect(ambientOf(el)).toBe(g);
     // Full sound flattens the shelf and compressor; gentle gives them back.
@@ -145,34 +176,34 @@ describe("the ambient graph", () => {
   it("never takes the clip if the graph fails to build: the element plays as before", async () => {
     const { ctx, made } = fakeContext({ failAt: "compressor" });
     const el = video();
-    expect(await prepareAmbient(el, () => ctx)).toBeNull();
+    expect(await prep(el, () => ctx)).toBeNull();
     expect(made).not.toContain("source");
     expect(ambientOf(el)).toBeNull();
   });
 
   it("sends the clip straight to the speakers if wiring it fails after it's taken", async () => {
     const { ctx, wired } = fakeContext({ failAt: "source→pre" });
-    expect(await prepareAmbient(video(), () => ctx)).toBeNull();
+    expect(await prep(video(), () => ctx)).toBeNull();
     expect(wired).toContain("source→speakers");
   });
 
   it("never takes the clip into a context that won't run", async () => {
     const { ctx, made } = fakeContext({ state: "suspended", wakes: false });
-    expect(await prepareAmbient(video(), () => ctx)).toBeNull();
+    expect(await prep(video(), () => ctx)).toBeNull();
     expect(made).not.toContain("source");
   });
 
   it("wakes a sleeping context before taking the clip", async () => {
     const { ctx, made } = fakeContext({ state: "suspended", wakes: true });
-    expect(await prepareAmbient(video(), () => ctx)).not.toBeNull();
+    expect(await prep(video(), () => ctx)).not.toBeNull();
     expect(made).toContain("source");
   });
 
   it("falls back to the element's volume where there's no Web Audio", async () => {
-    expect(await prepareAmbient(video(), () => null)).toBeNull();
+    expect(await prep(video(), () => null)).toBeNull();
     resetAmbient();
     expect(
-      await prepareAmbient(video(), () => {
+      await prep(video(), () => {
         throw new Error("no audio");
       }),
     ).toBeNull();
@@ -182,12 +213,106 @@ describe("the ambient graph", () => {
     const { ctx } = fakeContext();
     const a = video();
     const b = video();
-    await prepareAmbient(a, () => ctx);
+    await prep(a, () => ctx);
     setAudible(a, true);
     setAudible(b, true);
     setAudible(a, false);
     expect(ctx.state).toBe("running");
     setAudible(b, false);
     expect(ctx.state).toBe("suspended");
+  });
+
+  it("lets a context whose clock has stopped go, and Web Audio with it", async () => {
+    const dead = fakeContext({ frozen: true });
+    const el = video();
+    // Its clock never moves: it's let go, and the clip plays by its own volume.
+    expect(await prep(el, () => dead.ctx)).toBeNull();
+    expect(dead.ctx.closed).toBe(true);
+    expect(dead.made).not.toContain("source");
+    // No new context after that: whatever killed it may kill the next.
+    let asked = 0;
+    const fresh = fakeContext();
+    expect(
+      await prep(video(), () => {
+        asked++;
+        return fresh.ctx;
+      }),
+    ).toBeNull();
+    expect(asked).toBe(0);
+  });
+
+  it("strands an element captured into a context that has since died", async () => {
+    let frozen = false;
+    const { ctx } = fakeContext();
+    clocks.push(() => {
+      if (frozen) ctx.currentTime = 0;
+    });
+    const el = video();
+    expect(await prep(el, () => ctx)).not.toBeNull();
+    expect(stranded(el)).toBe(false);
+    frozen = true;
+    // The next clip in the same window: the context is let go, and the element with it.
+    expect(await prep(el, () => ctx)).toBeNull();
+    expect(stranded(el)).toBe(true);
+    expect(ambientOf(el)).toBeNull();
+    // A fresh element isn't stranded: it plays by its own volume.
+    const next = video();
+    expect(await prep(next, () => ctx)).toBeNull();
+    expect(stranded(next)).toBe(false);
+  });
+
+  it("never takes a clock stopped by sleep for a dead one", async () => {
+    const { ctx } = fakeContext();
+    const el = video();
+    await prep(el, () => ctx);
+    // As in Chrome: the clock stops at once, but the state says so only later.
+    let asleep = false;
+    ctx.suspend = () => {
+      asleep = true;
+      return new Promise(() => {});
+    };
+    clocks.push(() => {
+      if (asleep) ctx.currentTime = 0;
+    });
+    setAudible(el, true);
+    // Let sleep just as the next clip is readied: its clock stops, but it isn't dead.
+    const other = video();
+    const readied = prepareAmbient(
+      other,
+      () => ctx,
+      async (ms) => {
+        if (!asleep) setAudible(el, false);
+        return passing(ms);
+      },
+    );
+    await readied;
+    expect(ctx.closed).toBe(false);
+    expect(stranded(el)).toBe(false);
+  });
+
+  it("checks the context at once when a clip freezes", async () => {
+    let frozen = false;
+    const { ctx } = fakeContext();
+    clocks.push(() => {
+      if (frozen) ctx.currentTime = 0;
+    });
+    const el = video();
+    await prep(el, () => ctx);
+    // Well: nothing let go.
+    expect(await checkAmbient(passing)).toBe(false);
+    expect(stranded(el)).toBe(false);
+    // Its clock stops: let go now, and its clip with it.
+    frozen = true;
+    expect(await checkAmbient(passing)).toBe(true);
+    expect(stranded(el)).toBe(true);
+  });
+
+  it("wakes a sleeping context when a clip turns audible", async () => {
+    const { ctx } = fakeContext({ wakes: true });
+    const el = video();
+    await prep(el, () => ctx);
+    ctx.state = "suspended";
+    setAudible(el, true);
+    expect(ctx.state).toBe("running");
   });
 });

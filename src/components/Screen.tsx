@@ -283,8 +283,8 @@ export function Screen({
   );
   const onNear = useCallback((n: number) => setNearN(n), []);
   const onFail = useCallback(
-    (n: number) => {
-      setMode((m) => modeFailed(m, n));
+    (n: number, froze?: boolean) => {
+      setMode((m) => modeFailed(m, n, froze));
       // One loading ahead that won't: drop it; it's tried again in its turn.
       setNext((j) => (j?.n === n ? null : j));
       setNearN(null);

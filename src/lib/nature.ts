@@ -117,19 +117,24 @@ const SHORTEST_S = 60;
 export const MODE_PRELOAD_S = 20;
 /** Clips in a row that won't play before nature mode gives up and goes home. */
 export const MODE_GIVE_UP = 5;
+/** Clips that froze mid-play, since the last that played out, before it gives up too. */
+export const MODE_GIVE_UP_FROZEN = 3;
 
 /**
  * A nature-mode session: asked for at `at`, on its `k`th clip, with `fails`
- * clips in a row that wouldn't play. Each session has its own number, so
+ * clips in a row that wouldn't play, and `frozen` that froze mid-play since
+ * the last that played out (a clip that loads ends a run of `fails`, never
+ * of `frozen`: a frozen one had loaded). Each session has its own number, so
  * nothing about one session's clips carries into the next.
  */
-export type Mode = { session: number; at: number; k: number; fails: number };
+export type Mode = { session: number; at: number; k: number; fails: number; frozen: number };
 
 export const modeStart = (prev: Mode | null, at: number): Mode => ({
   session: (prev?.session ?? 0) + 1,
   at,
   k: 0,
   fails: 0,
+  frozen: 0,
 });
 
 /** The `k`th clip's key in this session: never another session's. */
@@ -148,11 +153,15 @@ export function modeJob(clips: Clip[], m: Mode, k: number, first: number): Picke
 
 /** The current clip has played out (or was given up): on to the next. Anything else changes nothing. */
 export const modeOnward = (m: Mode, n: number): Mode =>
-  n === modeN(m, m.k) ? { ...m, k: m.k + 1 } : m;
+  n === modeN(m, m.k) ? { ...m, k: m.k + 1, frozen: 0 } : m;
 
-/** A clip wouldn't play: the current one is passed over; one loading ahead is tried again in its turn. */
-export function modeFailed(m: Mode, n: number): Mode {
-  if (n === modeN(m, m.k)) return { ...m, k: m.k + 1, fails: m.fails + 1 };
+/**
+ * A clip wouldn't play (or `froze` mid-play): the current one is passed
+ * over; one loading ahead is tried again in its turn.
+ */
+export function modeFailed(m: Mode, n: number, froze = false): Mode {
+  if (n === modeN(m, m.k))
+    return { ...m, k: m.k + 1, fails: m.fails + 1, frozen: m.frozen + (froze ? 1 : 0) };
   if (n === modeN(m, m.k + 1)) return { ...m, fails: m.fails + 1 };
   return m;
 }
@@ -161,7 +170,7 @@ export function modeFailed(m: Mode, n: number): Mode {
 export const modeReady = (m: Mode, n: number): Mode =>
   m.fails && (n === modeN(m, m.k) || n === modeN(m, m.k + 1)) ? { ...m, fails: 0 } : m;
 
-export const modeGivesUp = (m: Mode) => m.fails >= MODE_GIVE_UP;
+export const modeGivesUp = (m: Mode) => m.fails >= MODE_GIVE_UP || m.frozen >= MODE_GIVE_UP_FROZEN;
 
 /** Word from a window: this clip, loaded for key `n`, at `at` on the screen's clock. */
 export type Ready = { n: number; id: string; at: number };

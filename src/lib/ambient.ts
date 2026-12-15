@@ -20,6 +20,13 @@
  * does the level, as before. A media element can be captured only once, ever,
  * so each <video> keeps its graph across clips. The context sleeps whenever
  * nothing is audible, and while the app is hidden.
+ *
+ * A context can die saying it's running: the TV stops taking its sound, and
+ * its clock stops. A clip captured into it freezes on a black frame. So the
+ * clock is watched before each clip; a stopped one is let go, and Web Audio
+ * with it for the rest of the page (whatever killed it may kill the next):
+ * from then on each element's own volume does the level. The elements it
+ * held are stranded (theirs forever) and must be replaced by fresh ones.
  */
 
 import type { Sound } from "./nature";
@@ -56,13 +63,24 @@ export type Ctx = Pick<
   | "suspend"
   | "state"
   | "currentTime"
->;
+> & { close?: () => Promise<void> };
 
 let shared: Ctx | null | undefined;
 // An element's graph once captured; null if it was captured but couldn't be
 // wired (it plays straight through); absent while it's never been captured.
 const graphs = new WeakMap<HTMLMediaElement, AmbientGraph | null>();
 const audible = new Set<HTMLMediaElement>();
+// The context each element was captured into, and the contexts let go.
+const capturedIn = new WeakMap<HTMLMediaElement, Ctx>();
+const retired = new WeakSet<Ctx>();
+
+// Times the context was let sleep: a clock that stopped because of that isn't dead.
+let sleeps = 0;
+
+/** How long a running context's clock is given to move (the TV renders its sound in blocks of about 150 ms), looked at every TICK_STEP_MS. */
+export const TICK_MS = 1500;
+const TICK_STEP_MS = 100;
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The one AudioContext, made on first need; null where there's none. */
 function contextFrom(make: () => Ctx | null): Ctx | null {
@@ -138,15 +156,22 @@ export function buildGraph(ctx: Ctx, el: HTMLMediaElement): AmbientGraph | null 
 export async function prepareAmbient(
   el: HTMLMediaElement,
   make: () => Ctx | null = browserContext,
+  wait: (ms: number) => Promise<void> = pause,
 ): Promise<AmbientGraph | null> {
   const ctx = contextFrom(make);
-  if (!ctx) return graphs.get(el) ?? null;
+  if (!ctx) return stranded(el) ? null : (graphs.get(el) ?? null);
   if (ctx.state !== "running") await ctx.resume().catch(() => {});
-  if (graphs.has(el)) return graphs.get(el) ?? null;
-  if (ctx.state !== "running") return null;
+  // Running, but its clock stopped: let it go, and Web Audio with it.
+  if (ctx.state === "running" && (await dead(ctx, wait))) {
+    retire(ctx);
+    return null;
+  }
+  if (graphs.has(el)) return stranded(el) ? null : (graphs.get(el) ?? null);
+  if (ctx.state !== "running" || shared !== ctx) return null;
   try {
     const graph = buildGraph(ctx, el);
     graphs.set(el, graph);
+    capturedIn.set(el, ctx);
     return graph;
   } catch {
     // Failed before the element was captured: it's untouched, and may try again.
@@ -154,19 +179,69 @@ export async function prepareAmbient(
   }
 }
 
+/**
+ * Whether a running context's clock has stopped: it hasn't moved in
+ * TICK_MS, and the context was neither let sleep nor left running meanwhile
+ * (a clock that stopped for either isn't dead). Moves at once when well.
+ */
+async function dead(ctx: Ctx, wait: (ms: number) => Promise<void>): Promise<boolean> {
+  const t = ctx.currentTime;
+  const slept = sleeps;
+  for (let waited = 0; waited < TICK_MS; waited += TICK_STEP_MS) {
+    await wait(TICK_STEP_MS);
+    if (ctx.currentTime > t || sleeps !== slept || ctx.state !== "running") return false;
+  }
+  return true;
+}
+
+/**
+ * Whether the shared context has died (checked now, after a clip froze): if
+ * so, it's let go, and Web Audio with it.
+ */
+export async function checkAmbient(wait: (ms: number) => Promise<void> = pause): Promise<boolean> {
+  const ctx = shared;
+  if (!ctx || ctx.state !== "running" || !(await dead(ctx, wait))) return false;
+  retire(ctx);
+  return true;
+}
+
+/** Let a dead context go, and Web Audio for the rest of the page. */
+function retire(ctx: Ctx) {
+  retired.add(ctx);
+  if (shared === ctx) shared = null;
+  audible.clear();
+  ctx.close?.().catch(() => {});
+}
+
+/**
+ * Whether the element was captured into a context since let go: its sound
+ * (and so its picture) can never play again, and it must be replaced.
+ */
+export function stranded(el: HTMLMediaElement): boolean {
+  const ctx = capturedIn.get(el);
+  return Boolean(ctx && retired.has(ctx));
+}
+
 /** The element's graph, if it has one now (else its own volume does the level). */
-export const ambientOf = (el: HTMLMediaElement): AmbientGraph | null => graphs.get(el) ?? null;
+export const ambientOf = (el: HTMLMediaElement): AmbientGraph | null =>
+  stranded(el) ? null : (graphs.get(el) ?? null);
 
 /** Whether this element is sounding: the context sleeps once none is. */
 export function setAudible(el: HTMLMediaElement, on: boolean) {
-  if (on) audible.add(el);
-  else audible.delete(el);
+  if (on) {
+    audible.add(el);
+    // Asleep since its clip was readied: wake it, or the clip can't play.
+    if (shared && shared.state !== "running") shared.resume().catch(() => {});
+  } else audible.delete(el);
   if (!audible.size) sleepAmbient();
 }
 
 /** Let the context sleep (nothing audible, or the app hidden). */
 export function sleepAmbient() {
-  if (shared && shared.state === "running") shared.suspend().catch(() => {});
+  if (shared && shared.state === "running") {
+    sleeps++;
+    shared.suspend().catch(() => {});
+  }
 }
 
 /** Tests only: forget the shared context and what's audible. */

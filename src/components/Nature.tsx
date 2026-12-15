@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ambientOf, prepareAmbient, setAudible, sleepAmbient, soundOf } from "@/lib/ambient";
+import {
+  ambientOf,
+  prepareAmbient,
+  setAudible,
+  sleepAmbient,
+  soundOf,
+  checkAmbient,
+  stranded,
+} from "@/lib/ambient";
 import {
   MANIFEST_URL,
   MODE_PRELOAD_S,
@@ -23,8 +31,10 @@ import {
  * moving pictures), its sound rising slower still. At the end it sinks
  * completely before anything else comes. A clip that won't load, never shows
  * a frame, or stalls (a drive pulled out) gives its turn back; one playing
- * when the TV leaves the app stops at once. Never a spinner, never a black
- * frame.
+ * when the TV leaves the app stops at once. A clip whose time stops while
+ * it says it's playing (its sound stranded in a dead audio context, which
+ * leaves it black) gives its turn back too, and its window gets a fresh
+ * player. Never a spinner, never a black frame.
  */
 const IN_MS = 4000;
 /** The clip sinks no faster than the ink leaves; the screen waits for it. */
@@ -45,6 +55,8 @@ const STALL_MS = 6000;
 // cuts a clip short. Its pauses together may last this long, no longer, so
 // a clip that stutters on and on still gives way.
 const STALL_MID_MS = 30_000;
+// Playing, with all it needs, yet its time hasn't moved in this long: it's frozen, not slow.
+const FROZEN_MS = 5000;
 // The manifest is asked for again now and then: a drive can be plugged in or pulled out.
 const MANIFEST_EVERY_MS = 10 * 60_000;
 
@@ -113,7 +125,8 @@ export function NatureWindow({
   volume: number;
   sound: Sound;
   onReady: (n: number, id: string) => void;
-  onFail: (n: number) => void;
+  /** A clip wouldn't play, or `froze` mid-play. */
+  onFail: (n: number, froze?: boolean) => void;
   onBusy: (busy: boolean) => void;
   onEnd: (n: number) => void;
   /** A whole clip is near its end: the next one may start loading (nature mode). */
@@ -121,6 +134,8 @@ export function NatureWindow({
   onPhase: (phase: Phase) => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  // The player itself, renewed when its sound is stranded (lib/ambient.ts).
+  const [player, setPlayer] = useState(0);
   // Keep the clip while it sinks out, after the screen has moved on.
   const [held, setHeld] = useState(job);
   if (job && job !== held) setHeld(job);
@@ -171,7 +186,7 @@ export function NatureWindow({
       v.removeAttribute("src");
       v.load();
     };
-  }, [held, onReady, onFail]);
+  }, [held, player, onReady, onFail]);
 
   // Its slot: play, unseen, until a frame is really on the glass. No frame
   // in time, a stall, or the TV leaving the app gives the slot back.
@@ -183,19 +198,35 @@ export function NatureWindow({
     const v = ref.current;
     if (!v || n === null || !on) return;
     let alive = true;
-    const give = (why: string) => {
+    const give = (why: string, froze = false) => {
       if (!alive) return;
       // Read from the TV's log: why a clip was cut short.
       console.info(`[nature] gave up on a clip at ${Math.round(v.currentTime)}s: ${why}`);
       v.pause();
-      onFail(n);
+      onFail(n, froze);
     };
     // Until the first frame is on the glass, one deadline; after it, a stall
     // ("waiting" without "playing" again) gets its own.
     let framedYet = false;
-    let stall = window.setTimeout(() => give("no first frame"), STALL_MS);
+    // (It starts once the sound is readied, which may take a moment.)
+    let stall = 0;
     let spent = 0;
     let since: number | null = null;
+    // Frozen: it says it's playing and has what it needs, but its time stands still.
+    let last = -1;
+    let still = 0;
+    const watch = window.setInterval(() => {
+      if (!framedYet || v.paused || v.seeking || v.readyState < 3 || v.currentTime !== last) {
+        last = v.currentTime;
+        still = performance.now();
+        return;
+      }
+      if (performance.now() - still >= FROZEN_MS) {
+        window.clearInterval(watch);
+        // If its sound's context died, let it go now: the next clip plays without it.
+        checkAmbient().then(() => give("frozen", true));
+      }
+    }, 1000);
     const waiting = () => {
       if (!framedYet || since !== null) return;
       since = performance.now();
@@ -250,6 +281,13 @@ export function NatureWindow({
     v.muted = false;
     prepareAmbient(v).then((graph) => {
       if (!alive) return;
+      // Its sound is held by a dead context: this player can never play again.
+      // A fresh player tries the same clip again (it loads anew, and this effect runs again).
+      if (stranded(v)) {
+        setPlayer((p) => p + 1);
+        return;
+      }
+      stall = window.setTimeout(() => give("no first frame"), STALL_MS);
       // Through the graph, the element plays at full and the graph sets the level.
       if (graph) v.volume = 1;
       v.play().then(first, () => {
@@ -260,13 +298,14 @@ export function NatureWindow({
     return () => {
       alive = false;
       window.clearTimeout(stall);
+      window.clearInterval(watch);
       v.removeEventListener("waiting", waiting);
       v.removeEventListener("playing", going);
       v.removeEventListener("timeupdate", time);
       v.removeEventListener("ended", end);
       document.removeEventListener("visibilitychange", away);
     };
-  }, [on, n, until, onFail, onNear]);
+  }, [on, n, until, player, onFail, onNear]);
 
   // Once a frame is on the glass, the clip surfaces from the paper.
   const live = on && n !== null && framed === n;
@@ -344,7 +383,7 @@ export function NatureWindow({
       done();
     }, 100);
     return () => window.clearInterval(t);
-  }, [audible, volume, sound, held, on, ended, n]);
+  }, [audible, volume, sound, held, on, ended, n, player]);
 
   return (
     <div
@@ -355,7 +394,7 @@ export function NatureWindow({
         transition: `opacity ${phase === "surfacing" ? IN_MS : NATURE_OUT_MS}ms ease-in-out`,
       }}
     >
-      <video ref={ref} playsInline preload="auto" disablePictureInPicture />
+      <video key={player} ref={ref} playsInline preload="auto" disablePictureInPicture />
       {/* A soft darkening at the head of the picture, so the notes read over snow or sky. */}
       <div className="nature-scrim" />
       {/* And a fainter one at the foot, under where the clip was filmed. */}
