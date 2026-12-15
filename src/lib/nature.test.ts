@@ -111,6 +111,22 @@ describe("nature mode", () => {
     expect(start(ahead)).toMatchObject({ k: 0, fails: 0 });
   });
 
+  it("gives up on clips that keep freezing, though each one loads", () => {
+    let m = start();
+    for (let i = 0; i < 2; i++) {
+      m = modeReady(m, modeN(m, m.k));
+      m = modeFailed(m, modeN(m, m.k), true);
+    }
+    expect(m).toMatchObject({ k: 2, fails: 1, frozen: 2 });
+    expect(modeGivesUp(m)).toBe(false);
+    // One that plays out clears the run.
+    expect(modeOnward(m, modeN(m, m.k)).frozen).toBe(0);
+    m = modeReady(m, modeN(m, m.k));
+    m = modeFailed(m, modeN(m, m.k), true);
+    expect(m.fails).toBe(1);
+    expect(modeGivesUp(m)).toBe(true);
+  });
+
   it("ignores word from another session", () => {
     const old = start();
     const m = start(old);
