@@ -315,4 +315,17 @@ describe("the ambient graph", () => {
     setAudible(el, true);
     expect(ctx.state).toBe("running");
   });
+
+  it("never hangs on a context that won't wake, and lets it go once a clip freezes", async () => {
+    const { ctx } = fakeContext();
+    const el = video();
+    await prep(el, () => ctx);
+    // Its audio wedged: asleep, and waking never comes.
+    ctx.state = "suspended";
+    ctx.resume = () => new Promise(() => {});
+    expect(await prep(video(), () => ctx)).toBeNull();
+    expect(stranded(el)).toBe(false);
+    expect(await checkAmbient(passing)).toBe(true);
+    expect(stranded(el)).toBe(true);
+  });
 });

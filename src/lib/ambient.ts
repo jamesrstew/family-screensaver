@@ -78,7 +78,9 @@ const retired = new WeakSet<Ctx>();
 let sleeps = 0;
 
 /** How long a running context's clock is given to move (the TV renders its sound in blocks of about 150 ms), looked at every TICK_STEP_MS. */
-export const TICK_MS = 1500;
+export const TICK_MS = 4000;
+/** How long a context is given to wake before it counts as not running. */
+const WAKE_MS = 2000;
 const TICK_STEP_MS = 100;
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -160,9 +162,11 @@ export async function prepareAmbient(
 ): Promise<AmbientGraph | null> {
   const ctx = contextFrom(make);
   if (!ctx) return stranded(el) ? null : (graphs.get(el) ?? null);
-  if (ctx.state !== "running") await ctx.resume().catch(() => {});
+  const slept = sleeps;
+  // Woken even if it says it's running (a sleep may be on its way).
+  await wake(ctx, wait);
   // Running, but its clock stopped: let it go, and Web Audio with it.
-  if (ctx.state === "running" && (await dead(ctx, wait))) {
+  if (ctx.state === "running" && (await dead(ctx, wait, slept))) {
     retire(ctx);
     return null;
   }
@@ -181,18 +185,32 @@ export async function prepareAmbient(
 
 /**
  * Whether a running context's clock has stopped: it hasn't moved in
- * TICK_MS, and the context was neither let sleep nor left running meanwhile
+ * TICK_MS, twice (woken between), and the context was neither let sleep
+ * (since `slept`, when the asking began) nor left running meanwhile
  * (a clock that stopped for either isn't dead). Moves at once when well.
  */
-async function dead(ctx: Ctx, wait: (ms: number) => Promise<void>): Promise<boolean> {
-  const t = ctx.currentTime;
-  const slept = sleeps;
-  for (let waited = 0; waited < TICK_MS; waited += TICK_STEP_MS) {
-    await wait(TICK_STEP_MS);
-    if (ctx.currentTime > t || sleeps !== slept || ctx.state !== "running") return false;
-  }
-  return true;
+async function dead(
+  ctx: Ctx,
+  wait: (ms: number) => Promise<void>,
+  slept = sleeps,
+): Promise<boolean> {
+  const still = async () => {
+    const t = ctx.currentTime;
+    for (let waited = 0; waited < TICK_MS; waited += TICK_STEP_MS) {
+      await wait(TICK_STEP_MS);
+      if (ctx.currentTime > t || sleeps !== slept || ctx.state !== "running") return false;
+    }
+    return true;
+  };
+  // Woken once more and watched again before it's called dead.
+  if (!(await still())) return false;
+  await wake(ctx, wait);
+  return still();
 }
+
+/** Wake the context, giving up on a waking that never comes (an audio stack that's wedged). */
+const wake = (ctx: Ctx, wait: (ms: number) => Promise<void>) =>
+  Promise.race([ctx.resume().catch(() => {}), wait(WAKE_MS)]);
 
 /**
  * Whether the shared context has died (checked now, after a clip froze): if
@@ -200,9 +218,13 @@ async function dead(ctx: Ctx, wait: (ms: number) => Promise<void>): Promise<bool
  */
 export async function checkAmbient(wait: (ms: number) => Promise<void> = pause): Promise<boolean> {
   const ctx = shared;
-  if (!ctx || ctx.state !== "running" || !(await dead(ctx, wait))) return false;
-  retire(ctx);
-  return true;
+  if (!ctx) return false;
+  const slept = sleeps;
+  // One that won't wake holds its clips as fast as a dead one.
+  if (ctx.state !== "running") await wake(ctx, wait);
+  if (ctx.state === "running" && !(await dead(ctx, wait, slept))) return false;
+  if (shared === ctx) retire(ctx);
+  return retired.has(ctx);
 }
 
 /** Let a dead context go, and Web Audio for the rest of the page. */

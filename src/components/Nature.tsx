@@ -7,6 +7,7 @@ import {
   setAudible,
   sleepAmbient,
   soundOf,
+  TICK_MS,
   checkAmbient,
   stranded,
 } from "@/lib/ambient";
@@ -149,6 +150,11 @@ export function NatureWindow({
   useEffect(() => {
     const v = ref.current;
     if (!v || !held) return;
+    // Its sound is stranded in a dead context: a fresh player loads it instead.
+    if (stranded(v)) {
+      setPlayer((p) => p + 1);
+      return;
+    }
     let seeked = false;
     let told = false;
     const ready = () => {
@@ -200,6 +206,8 @@ export function NatureWindow({
     let alive = true;
     const give = (why: string, froze = false) => {
       if (!alive) return;
+      alive = false;
+      window.clearInterval(watch);
       // Read from the TV's log: why a clip was cut short.
       console.info(`[nature] gave up on a clip at ${Math.round(v.currentTime)}s: ${why}`);
       v.pause();
@@ -208,24 +216,30 @@ export function NatureWindow({
     // Until the first frame is on the glass, one deadline; after it, a stall
     // ("waiting" without "playing" again) gets its own.
     let framedYet = false;
-    // (It starts once the sound is readied, which may take a moment.)
-    let stall = 0;
+    // (Its sound is readied first, which may take a few moments.)
+    let stall = window.setTimeout(() => give("no first frame"), STALL_MS + 2 * TICK_MS);
     let spent = 0;
     let since: number | null = null;
-    // Frozen: it says it's playing and has what it needs, but its time stands still.
+    // Frozen: it says it's playing and has what it needs, but its time
+    // stands still. If its sound's context has died, it gives way at once
+    // (the next clip plays without it); else it's a stall like any other,
+    // with the same patience.
     let last = -1;
     let still = 0;
+    let checked = false;
     const watch = window.setInterval(() => {
       if (!framedYet || v.paused || v.seeking || v.readyState < 3 || v.currentTime !== last) {
         last = v.currentTime;
         still = performance.now();
+        checked = false;
         return;
       }
-      if (performance.now() - still >= FROZEN_MS) {
-        window.clearInterval(watch);
-        // If its sound's context died, let it go now: the next clip plays without it.
-        checkAmbient().then(() => give("frozen", true));
+      const stood = performance.now() - still;
+      if (stood >= FROZEN_MS && !checked) {
+        checked = true;
+        checkAmbient().then((died) => died && give("frozen", true));
       }
+      if (stood >= Math.max(STALL_MID_MS - spent, FROZEN_MS)) give("stood still");
     }, 1000);
     const waiting = () => {
       if (!framedYet || since !== null) return;
@@ -287,6 +301,7 @@ export function NatureWindow({
         setPlayer((p) => p + 1);
         return;
       }
+      window.clearTimeout(stall);
       stall = window.setTimeout(() => give("no first frame"), STALL_MS);
       // Through the graph, the element plays at full and the graph sets the level.
       if (graph) v.volume = 1;
