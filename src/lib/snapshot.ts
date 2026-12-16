@@ -13,6 +13,7 @@ import { getGames } from "./sports";
 import { within } from "./within";
 import { dayKey } from "./time";
 import type { NotebookItem, Snapshot, Weather } from "./types";
+import { sunTimes } from "./sun";
 import { getWeather } from "./weather";
 
 /** Where the family lives. Env, so the repo stays free of it. */
@@ -77,6 +78,7 @@ export async function getSnapshot(at?: Date): Promise<Snapshot> {
     place: h.place,
     timeZone: h.timeZone,
     weather,
+    sun: h.coords ? sunTimes(h.coords.lat, h.coords.lon, now) : null,
     happenings,
     indoor,
     games: sports?.games ?? null,

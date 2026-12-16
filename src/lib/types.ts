@@ -293,6 +293,11 @@ export type Snapshot = {
   place: string;
   timeZone: string;
   weather: Weather | null; // null: not configured or unavailable
+  /**
+   * Sunrise and sunset by astronomy (lib/sun.ts), so the night comes on time
+   * when the forecast is missing. null: no location. Optional for older snapshots.
+   */
+  sun?: { sunrise: string; sunset: string; twilight: number } | null;
   happenings: Happening[] | null; // null: no calendar connected
   /** null: no thermostats connected, or they didn't answer. Optional for older snapshots. */
   indoor?: Indoor | null;
