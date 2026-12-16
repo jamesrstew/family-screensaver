@@ -46,6 +46,7 @@ import {
   type Sound,
 } from "@/lib/nature";
 import { hashOf } from "@/lib/organic";
+import { keptSun } from "@/lib/sun";
 import { dayKey, moodOf, parts, twilightOf, type Mood } from "@/lib/time";
 import { PAGES, type Asks, type Snapshot, type Page, type Ski } from "@/lib/types";
 import { runTool } from "@/lib/voice-tools";
@@ -104,6 +105,9 @@ const HOLD_MS: Record<Page, number> = {
 };
 
 const SNAPSHOT_EVERY_MS = 5 * 60_000;
+// Without the weather, asked again soon (a forecast that missed once usually
+// answers the next time), then less and less often, back to the usual.
+const SNAPSHOT_RETRY_MS = 30_000;
 // A missed refresh keeps the lifts as last read for a little while, then lets them go.
 const LIFTS_KEEP_MS = 15 * 60_000;
 const staleLifts = (ski: Ski) =>
@@ -206,8 +210,9 @@ export function Screen({
   // When a page was last asked for, for drawing: the mountain's report turns from it.
   const [askedAt, setAskedAt] = useState(0);
   // Sunrise and sunset barely move day to day, so the last ones known keep the
-  // night honest even if the forecast is gone for a while.
-  const [sun, setSun] = useState(initial.weather?.today ?? null);
+  // night honest even if the forecast is gone for a while; with none yet,
+  // the server's astronomy does (snapshot.sun).
+  const [sun, setSun] = useState(initial.weather?.today ?? initial.sun ?? null);
   const mood = moodOf(now, snapshot.timeZone, snapshot.weather?.today ?? sun);
   const twilight = twilightOf(now, snapshot.timeZone, snapshot.weather?.today ?? sun);
 
@@ -425,16 +430,28 @@ export function Screen({
   }, [now, page, show]);
 
   // ---- A fresh snapshot every few minutes. A lost pairing shows the lock.
+  // Without the weather, it asks again soon (at once, if it woke without it).
   useEffect(() => {
-    const t = window.setInterval(async () => {
+    let t = 0;
+    let alive = true;
+    let misses = 0;
+    // With no location set, the weather never comes: no point asking sooner.
+    const retries = Boolean(initial.sun);
+    const refresh = async () => {
+      let weather = !retries;
       try {
         const res = await fetch("/api/snapshot", { cache: "no-store" });
-        if (res.status === 401) return window.location.reload();
+        if (res.status === 401) {
+          alive = false;
+          return window.location.reload();
+        }
         if (!res.ok) return;
         const next: Snapshot = await res.json();
+        if (!alive) return;
+        weather = weather || Boolean(next.weather);
         // One missed weather report shouldn't wipe the sky: keep the last
         // until it's stale (freshWeather).
-        if (next.weather) setSun(next.weather.today);
+        setSun((prev) => keptSun(prev, next.weather?.today ?? null, next.sun ?? null, new Date()));
         setSnapshot((prev) => ({
           ...next,
           weather: next.weather ?? prev.weather,
@@ -468,9 +485,21 @@ export function Screen({
         }));
       } catch {
         // Offline: keep printing what we have.
+      } finally {
+        misses = weather ? 0 : Math.min(misses + 1, 5);
+        const wait = weather
+          ? SNAPSHOT_EVERY_MS
+          : Math.min(SNAPSHOT_RETRY_MS * 2 ** (misses - 1), SNAPSHOT_EVERY_MS);
+        if (alive) t = window.setTimeout(refresh, wait);
       }
-    }, SNAPSHOT_EVERY_MS);
-    return () => window.clearInterval(t);
+    };
+    t = window.setTimeout(refresh, initial.weather || !retries ? SNAPSHOT_EVERY_MS : 0);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+    // The first snapshot only says when to ask first.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ---- Requests from the phone remote, Siri, Alexa.
